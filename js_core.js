@@ -1,5 +1,5 @@
 /* ============================================================================
-   JS_CORE.JS - STATE, NAVIGASI, SCANNER, SETTING STOK, DIALOG & DASHBOARD
+   JS_CORE.JS - STATE, NAVIGASI, SHIFT, INVOICE HARIAN, SCANNER & DASHBOARD
    ============================================================================ */
 let DB = {};
 let USER = null;
@@ -8,6 +8,7 @@ let SUB_TAB = 'form';
 let POS_CART = [];
 let EDIT_POS_ID = null;
 let SELECTED_POS_ITEM = null;
+let CURRENT_SHIFT = sessionStorage.getItem('jumpos_active_shift') || '';
 
 const STOCK_POLICY_KEY = 'jumpos_stock_sell_policy'; // 'block' | 'warn'
 
@@ -23,11 +24,12 @@ const MENU_CONFIG = [
   { group: 'Utama', items: [
     { id: 'dashboard', label: 'Dashboard', icon: 'fa-gauge-high' }
   ]},
-  { group: 'Transaksi Kasir', items: [
+  { group: 'Transaksi', items: [
     { id: 'kasir', label: 'Kasir Penjualan', icon: 'fa-cart-shopping' },
     { id: 'retur_jual', label: 'Retur Penjualan', icon: 'fa-rotate-left' },
     { id: 'pembelian', label: 'Input Pembelian', icon: 'fa-truck-ramp-box' },
-    { id: 'retur_beli', label: 'Retur Pembelian', icon: 'fa-arrow-up-from-bracket' }
+    { id: 'retur_beli', label: 'Retur Pembelian', icon: 'fa-arrow-up-from-bracket' },
+    { id: 'setoran_kasir', label: 'Setoran Kasir', icon: 'fa-cash-register' }
   ]},
   { group: 'Master Data', items: [
     { id: 'kategori', label: 'Kategori Produk', icon: 'fa-layer-group' },
@@ -53,6 +55,7 @@ const MENU_CONFIG = [
     { id: 'lap_nilaistok', label: 'Nilai Stok Barang', icon: 'fa-vault' }
   ]},
   { group: 'Pengaturan', items: [
+    { id: 'setting_pembayaran', label: 'Setting Pembayaran', icon: 'fa-credit-card' },
     { id: 'setting_stok', label: 'Setting Stok & Jual', icon: 'fa-sliders' },
     { id: 'printer', label: 'Setting Printer', icon: 'fa-print' },
     { id: 'users', label: 'User Akses', icon: 'fa-user-shield' },
@@ -60,8 +63,93 @@ const MENU_CONFIG = [
   ]}
 ];
 
-const rp = n => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
-const today = () => new Date().toISOString().split('T')[0];
+const rp = n => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
+const today = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+/* --- NOMOR INVOICE OTOMATIS HARIAN (001, 002, BESOK KEMBALI KE 001) --- */
+function getNextDailyInvoiceNo() {
+  const tgl = today();
+  const todayList = (DB.Penjualan || []).filter(r => String(r.Tanggal || '').slice(0, 10) === tgl);
+  let maxNum = 0;
+  todayList.forEach(r => {
+    const raw = String(r.NoFaktur || '').trim();
+    if (/^\d+$/.test(raw)) {
+      const num = parseInt(raw, 10);
+      if (num > maxNum) maxNum = num;
+    }
+  });
+  return String(maxNum + 1).padStart(3, '0');
+}
+
+/* --- MODAL PILIH SHIFT SAAT MASUK KASIR PENJUALAN --- */
+function openShiftPromptModal(onSelected) {
+  let modal = document.getElementById('shiftPromptModal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'shiftPromptModal';
+    document.body.appendChild(modal);
+  }
+  const active = CURRENT_SHIFT || 'Shift 1';
+  modal.className = 'shift-modal-backdrop';
+  modal.style.display = 'flex';
+  modal.innerHTML = `
+    <div class="shift-modal-card">
+      <div style="font-size:34px; color:var(--primary); margin-bottom:6px;"><i class="fa-solid fa-clock-rotate-left"></i></div>
+      <h3 style="font-size:18px; color:var(--secondary); margin-bottom:4px;">Pilih Shift Kasir</h3>
+      <p style="font-size:12.5px; color:var(--muted);">Silakan pilih shift kerja sebelum memulai transaksi penjualan:</p>
+      <div class="shift-btn-grid">
+        <button type="button" class="shift-choice-btn ${active === 'Shift 1' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 1')">
+          <i class="fa-solid fa-sun" style="font-size:20px; color:#f59e0b;"></i>
+          <b>Shift 1</b>
+          <span>Pagi (Tekan 1)</span>
+        </button>
+        <button type="button" class="shift-choice-btn ${active === 'Shift 2' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 2')">
+          <i class="fa-solid fa-cloud-sun" style="font-size:20px; color:#2563eb;"></i>
+          <b>Shift 2</b>
+          <span>Siang/Sore (Tekan 2)</span>
+        </button>
+        <button type="button" class="shift-choice-btn ${active === 'Shift 3' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 3')">
+          <i class="fa-solid fa-moon" style="font-size:20px; color:#6366f1;"></i>
+          <b>Shift 3</b>
+          <span>Malam (Tekan 3)</span>
+        </button>
+      </div>
+      <div style="font-size:11.5px; color:var(--muted);">Kasir aktif: <b>${USER ? USER.Nama : '-'}</b> • Tanggal: <b>${today()}</b></div>
+    </div>
+  `;
+  window._onShiftChosenCallback = onSelected;
+}
+
+function confirmShiftChoice(shiftName) {
+  CURRENT_SHIFT = shiftName;
+  sessionStorage.setItem('jumpos_active_shift', shiftName);
+  const modal = document.getElementById('shiftPromptModal');
+  if (modal) modal.style.display = 'none';
+  const badge = document.getElementById('posShiftBadge');
+  if (badge) badge.innerHTML = `<i class="fa-solid fa-clock"></i> ${shiftName}`;
+  toast(`Shift aktif: ${shiftName}`);
+  if (typeof window._onShiftChosenCallback === 'function') {
+    const cb = window._onShiftChosenCallback;
+    window._onShiftChosenCallback = null;
+    cb(shiftName);
+  }
+  setTimeout(() => document.getElementById('pos_scan')?.focus(), 60);
+}
+
+document.addEventListener('keydown', function(e) {
+  const modal = document.getElementById('shiftPromptModal');
+  if (!modal || modal.style.display !== 'flex') return;
+  if (e.key === '1') { e.preventDefault(); confirmShiftChoice('Shift 1'); }
+  else if (e.key === '2') { e.preventDefault(); confirmShiftChoice('Shift 2'); }
+  else if (e.key === '3') { e.preventDefault(); confirmShiftChoice('Shift 3'); }
+  else if (e.key === 'Enter') { e.preventDefault(); confirmShiftChoice(CURRENT_SHIFT || 'Shift 1'); }
+});
 
 function cleanJumPosCloudText() {
   document.querySelectorAll('.env-badge').forEach(el => {
@@ -144,22 +232,57 @@ function getLastSupplierForProduct(produkId) {
     if (String(list[i].ProdukID) === String(produkId) && String(list[i].Supplier || '').trim() !== '') {
       return String(list[i].Supplier).trim();
     }
+    let items = [];
+    try { items = JSON.parse(list[i].ItemsJSON || '[]'); } catch (e) {}
+    if (items.some(it => String(it.produkId) === String(produkId)) && String(list[i].Supplier || '').trim() !== '') {
+      return String(list[i].Supplier).trim();
+    }
   }
   return '';
 }
 
 function refreshGlobalProdDatalist() {
   const dl = document.getElementById('globalProdDatalist');
-  if (!dl) return;
-  const prodOpts = (DB.Produk || []).map(p => {
-    const skuText = p.SKU ? ` | SKU: ${p.SKU}` : '';
-    return `<option value="${p.SKU || p.Kode}">${p.Kode}${skuText} - ${p.Nama} (${rp(p.HargaJualSesudahPPN || p.HargaNormal)})</option>`;
-  });
-  const bndOpts = (DB.Bundling || []).filter(b => b.Status === 'Aktif').map(b => {
-    const codeVal = b.Barcode || b.KodeBundling;
-    return `<option value="${codeVal}">[BUNDLING] ${b.KodeBundling} - ${b.NamaBundling} (${rp(b.HargaBundling)})</option>`;
-  });
-  dl.innerHTML = prodOpts.concat(bndOpts).join('');
+  if (dl) {
+    const prodOpts = (DB.Produk || []).map(p => {
+      const skuText = p.SKU ? ` | SKU: ${p.SKU}` : '';
+      return `<option value="${p.SKU || p.Kode}">${p.Kode}${skuText} - ${p.Nama} (${rp(p.HargaJualSesudahPPN || p.HargaNormal)})</option>`;
+    });
+    const bndOpts = (DB.Bundling || []).filter(b => b.Status === 'Aktif').map(b => {
+      const codeVal = b.Barcode || b.KodeBundling;
+      return `<option value="${codeVal}">[BUNDLING] ${b.KodeBundling} - ${b.NamaBundling} (${rp(b.HargaBundling)})</option>`;
+    });
+    dl.innerHTML = prodOpts.concat(bndOpts).join('');
+  }
+
+  let custDl = document.getElementById('globalCustDatalist');
+  if (!custDl) {
+    custDl = document.createElement('datalist');
+    custDl.id = 'globalCustDatalist';
+    document.body.appendChild(custDl);
+  }
+  custDl.innerHTML = (DB.Customer || []).map(c => {
+    const disc = typeof getGroupDiscount === 'function' ? getGroupDiscount(c.Kelompok) : (Number(c.DiskonPersen) || 0);
+    return `<option value="${c.Kode}">${c.Kode} - ${c.Nama} (${c.Kelompok} ${disc}%)</option>`;
+  }).join('');
+}
+
+function findCustomerByCodeOrName(rawInput) {
+  const q = String(rawInput || '').trim();
+  if (!q) return null;
+  const ql = q.toLowerCase();
+  const list = DB.Customer || [];
+  let found = list.find(c => c.Kode && String(c.Kode).trim().toLowerCase() === ql);
+  if (found) return found;
+  found = list.find(c => c.Nama && String(c.Nama).trim().toLowerCase() === ql);
+  if (found) return found;
+  found = list.find(c => c.Telepon && String(c.Telepon).trim().toLowerCase() === ql);
+  if (found) return found;
+  const partials = list.filter(c =>
+    (c.Kode && String(c.Kode).toLowerCase().includes(ql)) ||
+    (c.Nama && String(c.Nama).toLowerCase().includes(ql))
+  );
+  return partials.length === 1 ? partials[0] : null;
 }
 
 function findProductByCodeOrBarcode(rawInput) {
@@ -386,7 +509,8 @@ function hasAccess(menuId) {
   }
   const allowed = String(akses).split(',').map(s => s.trim());
   if (menuId === 'kategori' && allowed.includes('produk')) return true;
-  if (menuId === 'setting_stok' && allowed.includes('printer')) return true;
+  if (menuId === 'setoran_kasir' && allowed.includes('kasir')) return true;
+  if ((menuId === 'setting_stok' || menuId === 'setting_pembayaran') && allowed.includes('printer')) return true;
   return allowed.includes(menuId);
 }
 
@@ -435,6 +559,7 @@ function navigate(pageId, keepSubTab = false) {
     retur_jual: renderReturJual,
     pembelian: renderPembelian,
     retur_beli: renderReturBeli,
+    setoran_kasir: renderSetoranKasir,
     reset_stock: renderResetStock,
     opname: renderOpname,
     revisi: renderRevisi,
@@ -447,12 +572,18 @@ function navigate(pageId, keepSubTab = false) {
     lap_harga: renderLapHarga,
     lap_logproduk: renderLapLogProduk,
     lap_nilaistok: renderLapNilaiStok,
+    setting_pembayaran: renderSettingPembayaran,
     setting_stok: renderSettingStok,
     printer: renderPrinter,
     users: renderUsers,
     ganti_password: renderGantiPassword
   };
   if (pages[pageId]) pages[pageId]();
+
+  // Setiap masuk menu Kasir Penjualan (bukan edit & bukan refresh dalam transaksi), tampilkan pertanyaan Shift
+  if (pageId === 'kasir' && !keepSubTab && !EDIT_POS_ID) {
+    openShiftPromptModal();
+  }
 }
 
 /* --- SETTING ATURAN PENJUALAN STOK <= 0 --- */
@@ -585,11 +716,11 @@ function renderDashboard() {
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>No Faktur</th><th>Tanggal</th><th>Customer</th><th>Kasir</th><th>Total</th></tr></thead>
+          <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Customer</th><th>Metode</th><th>Kasir</th><th>Total</th></tr></thead>
           <tbody>
             ${(DB.Penjualan || []).slice(-5).reverse().map(r => `
-              <tr><td><b>${r.NoFaktur}</b></td><td>${r.Tanggal}</td><td>${r.CustomerNama}</td><td>${r.Kasir}</td><td><b>${rp(r.Total)}</b></td></tr>
-            `).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--muted);">Belum ada transaksi penjualan.</td></tr>'}
+              <tr><td><b>${r.NoFaktur}</b></td><td>${r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td><td>${r.CustomerNama}</td><td>${r.MetodeBayar || 'Tunai'}</td><td>${r.Kasir}</td><td><b>${rp(r.Total)}</b></td></tr>
+            `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);">Belum ada transaksi penjualan.</td></tr>'}
           </tbody>
         </table>
       </div>
