@@ -1,5 +1,5 @@
 /* ============================================================================
-   JS_API.JS - JEMBATAN DATABASE SUPABASE (JUMPOS CLOUD)
+   JS_API.JS - JEMBATAN DATABASE SUPABASE (JUMPOS)
    ============================================================================ */
 const SUPABASE_URL = 'https://qlptfpzigrqrtezawxfo.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_rRmvmfizu79XJVqJjbc15A_pFFXHNSZ';
@@ -307,7 +307,7 @@ const API = {
       } else if (sheetName === 'RevisiStock') {
         if (oldRec) {
           const oldDelta = oldRec.Jenis === 'Penambahan' ? -Number(oldRec.Qty) : Number(oldRec.Qty);
-          await rpcAdjustStock(rec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
+          await rpcAdjustStock(oldRec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
         }
         const delta = record.Jenis === 'Penambahan' ? Number(record.Qty) : -Number(record.Qty);
         await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Revisi Stock (' + record.Jenis + ')', record.NoRevisi, record.Alasan);
