@@ -1,5 +1,5 @@
 /* ============================================================================
-   JS_CORE.JS - STATE, NAVIGASI, SCANNER, DIALOG & DASHBOARD
+   JS_CORE.JS - STATE, NAVIGASI, SCANNER, SETTING STOK, DIALOG & DASHBOARD
    ============================================================================ */
 let DB = {};
 let USER = null;
@@ -8,6 +8,16 @@ let SUB_TAB = 'form';
 let POS_CART = [];
 let EDIT_POS_ID = null;
 let SELECTED_POS_ITEM = null;
+
+const STOCK_POLICY_KEY = 'jumpos_stock_sell_policy'; // 'block' | 'warn'
+
+function getStockSellPolicy() {
+  return localStorage.getItem(STOCK_POLICY_KEY) || 'block';
+}
+
+function setStockSellPolicy(policy) {
+  localStorage.setItem(STOCK_POLICY_KEY, policy === 'warn' ? 'warn' : 'block');
+}
 
 const MENU_CONFIG = [
   { group: 'Utama', items: [
@@ -23,7 +33,8 @@ const MENU_CONFIG = [
     { id: 'kategori', label: 'Kategori Produk', icon: 'fa-layer-group' },
     { id: 'produk', label: 'Data Produk', icon: 'fa-boxes-stacked' },
     { id: 'customer', label: 'Data Customer', icon: 'fa-users' },
-    { id: 'supplier', label: 'Data Supplier', icon: 'fa-truck' }
+    { id: 'supplier', label: 'Data Supplier', icon: 'fa-truck' },
+    { id: 'cek_harga', label: 'Cek Harga Pelanggan', icon: 'fa-barcode' }
   ]},
   { group: 'Inventori & PO', items: [
     { id: 'reset_stock', label: 'Reset Stock', icon: 'fa-eraser' },
@@ -42,6 +53,7 @@ const MENU_CONFIG = [
     { id: 'lap_nilaistok', label: 'Nilai Stok Barang', icon: 'fa-vault' }
   ]},
   { group: 'Pengaturan', items: [
+    { id: 'setting_stok', label: 'Setting Stok & Jual', icon: 'fa-sliders' },
     { id: 'printer', label: 'Setting Printer', icon: 'fa-print' },
     { id: 'users', label: 'User Akses', icon: 'fa-user-shield' },
     { id: 'ganti_password', label: 'Setting Password', icon: 'fa-key' }
@@ -50,6 +62,20 @@ const MENU_CONFIG = [
 
 const rp = n => 'Rp ' + (Number(n) || 0).toLocaleString('id-ID');
 const today = () => new Date().toISOString().split('T')[0];
+
+function cleanJumPosCloudText() {
+  document.querySelectorAll('.env-badge').forEach(el => {
+    if (/jumpos\s*cloud/i.test(el.textContent || '')) el.remove();
+  });
+  const loginView = document.getElementById('loginView');
+  if (loginView) {
+    loginView.querySelectorAll('h1, h2, h3, p, span, div').forEach(el => {
+      if (el.children.length === 0 && /JumPos Cloud/i.test(el.textContent || '')) {
+        el.textContent = el.textContent.replace(/JumPos Cloud/gi, 'JumPos');
+      }
+    });
+  }
+}
 
 function showLoader(show, text = 'Memproses data...') {
   document.getElementById('loaderText').innerText = text;
@@ -146,6 +172,12 @@ function findProductByCodeOrBarcode(rawInput) {
   if (found) return found;
   found = prods.find(p => p.Kode && String(p.Kode).trim().toLowerCase() === ql);
   if (found) return found;
+  found = prods.find(p => {
+    let gList = [];
+    try { gList = JSON.parse(p.GrosirJSON || '[]'); } catch (e) {}
+    return gList.some(g => g.barcode && String(g.barcode).trim().toLowerCase() === ql);
+  });
+  if (found) return found;
   found = prods.find(p => p.Nama && String(p.Nama).trim().toLowerCase() === ql);
   if (found) return found;
 
@@ -240,21 +272,19 @@ function syncScanFromSelect(prefix, extraCallbackName) {
   }
 }
 
-function renderSubTabBar(listTitle, count = 0) {
+/* --- UNIFIED TAB BAR (SERAGAM DI SEMUA MENU) --- */
+function renderSubTabBar(listTitle, count = 0, formTitle = 'Input Data') {
   return `
-    <div class="acc-tab-bar">
-      <div id="tabBtn_list" class="acc-tab-list ${SUB_TAB === 'list' ? 'active' : ''}" onclick="switchSubTab('list')">
-        <i class="fa-solid fa-list-ul"></i>
+    <div class="prod-tabs-bar">
+      <button type="button" id="tabBtn_list" class="prod-tab-btn ${SUB_TAB === 'list' ? 'active' : ''}" onclick="switchSubTab('list')">
+        <i class="fa-solid fa-list"></i>
         <span>${listTitle}</span>
-        <span class="badge" style="background:rgba(0,0,0,0.12); color:inherit; margin-left:2px;">${count}</span>
-      </div>
-      <div id="tabBtn_form" class="acc-tab-form ${SUB_TAB === 'form' ? 'active' : ''}" onclick="switchSubTab('form')">
-        <i class="fa-solid fa-file-circle-plus"></i>
-        <span id="tabFormLabel">Data Baru</span>
-        <span class="acc-tab-close" title="Tutup / Kembali ke Daftar" onclick="event.stopPropagation(); closeFormTab();">
-          <i class="fa-solid fa-xmark"></i>
-        </span>
-      </div>
+        <span class="badge ${SUB_TAB === 'list' ? 'badge-amber' : 'badge-blue'}">${count}</span>
+      </button>
+      <button type="button" id="tabBtn_form" class="prod-tab-btn ${SUB_TAB === 'form' ? 'active' : ''}" onclick="switchSubTab('form')">
+        <i class="fa-solid fa-pen-to-square"></i>
+        <span id="tabFormLabel">${formTitle}</span>
+      </button>
     </div>
   `;
 }
@@ -271,7 +301,7 @@ function switchSubTab(tab, isEdit = false) {
     btnForm.classList.toggle('active', tab === 'form');
     panList.style.display = tab === 'list' ? 'block' : 'none';
     panForm.style.display = tab === 'form' ? 'block' : 'none';
-    if (lbl) lbl.innerText = isEdit ? 'Edit Data' : 'Data Baru';
+    if (lbl) lbl.innerText = isEdit ? 'Edit Data' : 'Input Data';
   }
 }
 
@@ -286,6 +316,7 @@ function closeFormTab() {
 /* --- AUTH & SESSION --- */
 function enterApp(userObj) {
   USER = userObj;
+  cleanJumPosCloudText();
   document.getElementById('loginView').style.display = 'none';
   document.getElementById('appView').style.display = 'block';
   document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
@@ -295,7 +326,7 @@ function enterApp(userObj) {
 
 async function handleLogin(e) {
   e.preventDefault();
-  showLoader(true, 'Memverifikasi akun Supabase...');
+  showLoader(true, 'Memverifikasi akun database...');
   const email = document.getElementById('loginEmail').value;
   const pass = document.getElementById('loginPass').value;
   const res = await API.login(email, pass);
@@ -310,12 +341,14 @@ async function handleLogin(e) {
 async function logout() {
   await API.logout();
   USER = null;
+  if (typeof closeCekHarga === 'function') closeCekHarga(true);
   document.getElementById('appView').style.display = 'none';
   document.getElementById('loginView').style.display = 'flex';
   document.getElementById('loginPass').value = '';
 }
 
 window.addEventListener('DOMContentLoaded', async () => {
+  cleanJumPosCloudText();
   showLoader(true, 'Memeriksa sesi login...');
   const activeUser = await API.checkSession();
   showLoader(false);
@@ -323,7 +356,7 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 
 async function refreshAllData() {
-  showLoader(true, 'Sinkronisasi Supabase...');
+  showLoader(true, 'Sinkronisasi data...');
   try {
     DB = await API.getAllData();
     refreshGlobalProdDatalist();
@@ -345,6 +378,7 @@ async function refreshAllData() {
 
 function hasAccess(menuId) {
   if (!USER) return false;
+  if (menuId === 'cek_harga') return true;
   const role = String(USER.Role || USER.role || '').trim().toLowerCase();
   const akses = USER.AksesMenu ?? USER.akses_menu ?? '';
   if (role === 'admin' || role === 'owner' || String(akses).trim().toUpperCase() === 'ALL') {
@@ -352,6 +386,7 @@ function hasAccess(menuId) {
   }
   const allowed = String(akses).split(',').map(s => s.trim());
   if (menuId === 'kategori' && allowed.includes('produk')) return true;
+  if (menuId === 'setting_stok' && allowed.includes('printer')) return true;
   return allowed.includes(menuId);
 }
 
@@ -376,6 +411,11 @@ function navigate(pageId, keepSubTab = false) {
     EDIT_POS_ID = null;
     POS_CART = [];
     SELECTED_POS_ITEM = null;
+    if (pageId === 'produk' && typeof PROD_TAB !== 'undefined') PROD_TAB = 'form';
+    if (pageId === 'customer' && typeof CUST_TAB !== 'undefined') CUST_TAB = 'form';
+  }
+  if (pageId !== 'cek_harga' && typeof closeCekHarga === 'function') {
+    closeCekHarga(true);
   }
   CURRENT_PAGE = pageId;
   document.getElementById('sidebar').classList.remove('open');
@@ -390,6 +430,7 @@ function navigate(pageId, keepSubTab = false) {
     produk: renderProduk,
     customer: renderCustomer,
     supplier: renderSupplier,
+    cek_harga: renderCekHarga,
     kasir: renderKasir,
     retur_jual: renderReturJual,
     pembelian: renderPembelian,
@@ -406,6 +447,7 @@ function navigate(pageId, keepSubTab = false) {
     lap_harga: renderLapHarga,
     lap_logproduk: renderLapLogProduk,
     lap_nilaistok: renderLapNilaiStok,
+    setting_stok: renderSettingStok,
     printer: renderPrinter,
     users: renderUsers,
     ganti_password: renderGantiPassword
@@ -413,8 +455,62 @@ function navigate(pageId, keepSubTab = false) {
   if (pages[pageId]) pages[pageId]();
 }
 
+/* --- SETTING ATURAN PENJUALAN STOK <= 0 --- */
+function renderSettingStok() {
+  const policy = getStockSellPolicy();
+  document.getElementById('mainContent').innerHTML = `
+    <div class="card" style="max-width:720px;">
+      <div class="card-header">
+        <div class="card-title"><i class="fa-solid fa-sliders"></i> Setting Penjualan & Kontrol Stok</div>
+      </div>
+      <p style="color:var(--muted); margin-bottom:16px; line-height:1.6;">
+        Atur perilaku kasir saat produk bertipe <b>Barang</b> memiliki stok <b>0 / minus</b> atau jumlah beli melebihi sisa stok di sistem.
+      </p>
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        <label class="policy-option-card ${policy === 'block' ? 'active' : ''}" onclick="selectStockPolicyRadio('block')">
+          <input type="radio" name="stockPolicy" id="pol_block" value="block" ${policy === 'block' ? 'checked' : ''}>
+          <div>
+            <div style="font-weight:700; font-size:14px; color:var(--secondary);">1. Jangan jual jika stok &le; 0 (Blokir Otomatis)</div>
+            <div style="font-size:12.5px; color:var(--muted); margin-top:3px;">
+              Kasir tidak dapat menambahkan barang ke keranjang atau menyelesaikan transaksi jika stok barang 0 atau kurang dari qty yang dibeli.
+            </div>
+          </div>
+        </label>
+
+        <label class="policy-option-card ${policy === 'warn' ? 'active' : ''}" onclick="selectStockPolicyRadio('warn')">
+          <input type="radio" name="stockPolicy" id="pol_warn" value="warn" ${policy === 'warn' ? 'checked' : ''}>
+          <div>
+            <div style="font-weight:700; font-size:14px; color:var(--secondary);">2. Bisa jual jika stok &le; 0 dengan peringatan</div>
+            <div style="font-size:12.5px; color:var(--muted); margin-top:3px;">
+              Transaksi tetap diperbolehkan (stok akan menjadi minus), namun kasir mendapat peringatan visual di keranjang serta konfirmasi sebelum cetak struk.
+            </div>
+          </div>
+        </label>
+      </div>
+      <div class="form-actions" style="margin-top:18px;">
+        <button type="button" class="btn btn-primary" onclick="saveSettingStok()"><i class="fa-solid fa-save"></i> Simpan Pengaturan</button>
+      </div>
+    </div>
+  `;
+}
+
+function selectStockPolicyRadio(val) {
+  const el = document.getElementById('pol_' + val);
+  if (el) el.checked = true;
+  document.querySelectorAll('.policy-option-card').forEach(c => c.classList.remove('active'));
+  el?.closest('.policy-option-card')?.classList.add('active');
+}
+
+function saveSettingStok() {
+  const isWarn = document.getElementById('pol_warn')?.checked;
+  const val = isWarn ? 'warn' : 'block';
+  setStockSellPolicy(val);
+  toast(val === 'block' ? 'Pengaturan disimpan: Blokir penjualan jika stok <= 0' : 'Pengaturan disimpan: Izinkan jual dengan peringatan');
+  renderSettingStok();
+}
+
 async function submitCRUD(sheetName, record, onDone) {
-  showLoader(true, 'Menyimpan data ke Supabase...');
+  showLoader(true, 'Menyimpan data...');
   const res = await API.saveRecord(sheetName, record, USER.Nama);
   showLoader(false);
   if (res.success) {
@@ -483,7 +579,10 @@ function renderDashboard() {
       <div class="kpi-card" style="border-left-color:#8b5cf6"><div class="kpi-label">Promo & Bundling</div><div class="kpi-val">${(DB.Promo||[]).length + (DB.Bundling||[]).length}</div></div>
     </div>
     <div class="card">
-      <div class="card-header"><div class="card-title">Transaksi Penjualan Terbaru</div></div>
+      <div class="card-header">
+        <div class="card-title">Transaksi Penjualan Terbaru</div>
+        <button class="btn btn-primary btn-sm" onclick="navigate('cek_harga')"><i class="fa-solid fa-barcode"></i> Buka Mode Cek Harga Pelanggan</button>
+      </div>
       <div class="table-wrap">
         <table>
           <thead><tr><th>No Faktur</th><th>Tanggal</th><th>Customer</th><th>Kasir</th><th>Total</th></tr></thead>
@@ -497,4 +596,3 @@ function renderDashboard() {
     </div>
   `;
 }
-
