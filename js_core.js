@@ -72,19 +72,29 @@ const today = () => {
   return `${y}-${m}-${day}`;
 };
 
-/* --- NOMOR INVOICE OTOMATIS HARIAN (001, 002, BESOK KEMBALI KE 001) --- */
-function getNextDailyInvoiceNo() {
-  const tgl = today();
-  const todayList = (DB.Penjualan || []).filter(r => String(r.Tanggal || '').slice(0, 10) === tgl);
+/* --- NOMOR INVOICE HARIAN OTOMATIS (FORMAT: DD/MM/YY/001, BESOK RESET KE 001) --- */
+function getNextDailyInvoiceNo(tglStr) {
+  const tgl = String(tglStr || today()).slice(0, 10);
+  const parts = tgl.split('-');
+  const prefix = parts.length === 3
+    ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}/`
+    : '';
+
+  const todayList = (DB.Penjualan || []).filter(r =>
+    String(r.Tanggal || '').slice(0, 10) === tgl ||
+    (prefix && String(r.NoFaktur || '').startsWith(prefix))
+  );
+
   let maxNum = 0;
   todayList.forEach(r => {
     const raw = String(r.NoFaktur || '').trim();
-    if (/^\d+$/.test(raw)) {
-      const num = parseInt(raw, 10);
+    const m = raw.match(/(\d+)$/);
+    if (m) {
+      const num = parseInt(m[1], 10);
       if (num > maxNum) maxNum = num;
     }
   });
-  return String(maxNum + 1).padStart(3, '0');
+  return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
 }
 
 /* --- MODAL PILIH SHIFT SAAT MASUK KASIR PENJUALAN --- */
@@ -580,7 +590,6 @@ function navigate(pageId, keepSubTab = false) {
   };
   if (pages[pageId]) pages[pageId]();
 
-  // Setiap masuk menu Kasir Penjualan (bukan edit & bukan refresh dalam transaksi), tampilkan pertanyaan Shift
   if (pageId === 'kasir' && !keepSubTab && !EDIT_POS_ID) {
     openShiftPromptModal();
   }
