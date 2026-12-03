@@ -178,6 +178,100 @@ body { background: var(--bg); color: var(--text); font-size: 14px; }
 .trx-side table.form-table .form-control { height: 28px; padding: 3px 7px; font-size: 12.5px; }
 .trx-side .form-actions { margin-top: 8px; }
 
+/* ============================================================================
+   PURCHASE ORDER & ANALISIS PARETO WORKBENCH
+   ============================================================================ */
+.po-workbench { display: flex; flex-direction: column; gap: 12px; }
+.po-panel {
+  background: #fff; border: 1px solid var(--border); border-radius: 12px;
+  padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+}
+.po-panel-head {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid #f1f5f9;
+}
+.po-mode-switch {
+  display: inline-flex; background: #f1f5f9; padding: 3px; border-radius: 10px; gap: 3px;
+}
+.po-mode-btn {
+  border: none; background: transparent; color: #475569; font-size: 12px; font-weight: 600;
+  padding: 5px 11px; border-radius: 7px; cursor: pointer; transition: all 0.15s;
+}
+.po-mode-btn.active {
+  background: #fff; color: var(--primary-dark); box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+.po-safety-bar {
+  margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px;
+}
+.po-safety-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 7px; font-weight: 600;
+}
+.po-safety-pill input {
+  width: 42px; text-align: center; border-radius: 5px; padding: 2px 4px; font-weight: 700; font-size: 12px;
+}
+.po-kpi-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+}
+.po-kpi-box {
+  background: #fff; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  cursor: pointer; transition: all 0.15s;
+}
+.po-kpi-box:hover { transform: translateY(-1px); box-shadow: 0 4px 12px rgba(15,23,42,0.06); }
+.po-kpi-box.kritis { border-color: #fecdd3; }
+.po-kpi-box.order { border-color: #bfdbfe; }
+.po-kpi-top { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 600; margin-bottom: 4px; }
+.po-kpi-bot { display: flex; justify-content: space-between; align-items: baseline; }
+.po-kpi-num { font-size: 22px; font-weight: 800; }
+
+.po-toolbar {
+  padding: 10px 14px; background: #f8fafc; border-bottom: 1px solid var(--border);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.po-toolbar-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.po-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+.po-pill {
+  border: 1px solid #cbd5e1; background: #fff; color: #475569; padding: 4px 10px;
+  border-radius: 8px; font-size: 11.5px; font-weight: 600; cursor: pointer; transition: all 0.15s;
+}
+.po-pill:hover { background: #f1f5f9; }
+.po-pill.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+
+.po-stepper { display: inline-flex; align-items: center; gap: 3px; }
+.po-step-btn {
+  width: 24px; height: 26px; border: 1px solid #cbd5e1; background: #fff; border-radius: 5px;
+  font-weight: 700; cursor: pointer; color: #334155;
+}
+.po-step-btn:hover { background: #f1f5f9; }
+.po-step-inp {
+  width: 52px; height: 26px; text-align: center; border: 1px solid #cbd5e1; border-radius: 5px;
+  font-size: 12.5px; font-weight: 700;
+}
+.po-step-inp.active { border-color: #3b82f6; color: #1e3a8a; background: #eff6ff; }
+
+.po-summary-bar {
+  position: sticky; bottom: 0; z-index: 25;
+  background: rgba(255,255,255,0.97); backdrop-filter: blur(6px);
+  border: 1px solid #cbd5e1; border-radius: 12px; padding: 10px 16px;
+  box-shadow: 0 -6px 20px rgba(15,23,42,0.1);
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+}
+.po-budget-track {
+  width: 100%; height: 6px; background: #e2e8f0; border-radius: 99px; overflow: hidden; margin-top: 4px;
+}
+.po-budget-fill { height: 100%; background: var(--primary); border-radius: 99px; transition: width 0.25s; }
+
+/* PO Document Modal & Formula Modal */
+.po-modal-backdrop {
+  position: fixed; inset: 0; background: rgba(15,23,42,0.65); z-index: 600;
+  display: none; align-items: center; justify-content: center; padding: 16px;
+}
+.po-modal-card {
+  background: #fff; border-radius: 14px; width: 100%; max-width: 780px; max-height: 90vh;
+  display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 25px 50px rgba(0,0,0,0.3);
+}
+#poPrintableArea { padding: 20px; overflow-y: auto; background: #fff; color: #1e293b; }
+
 /* Shift Selector Modal */
 .shift-modal-backdrop {
   position: fixed; inset: 0; background: rgba(15,23,42,0.72); z-index: 920;
@@ -247,6 +341,7 @@ table.form-table td.td-label { background: #f8fafc; font-weight: 600; color: #33
 .badge-green { background: #dcfce7; color: #166534; }
 .badge-red { background: #fee2e2; color: #991b1b; }
 .badge-amber { background: #fef3c7; color: #92400e; }
+.badge-slate { background: #f1f5f9; color: #475569; }
 
 /* POS, Loader, Toast, Modals */
 .pos-grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; }
@@ -335,8 +430,31 @@ table.form-table td.td-label { background: #f8fafc; font-weight: 600; color: #33
 #customDialogModal { position: fixed; inset: 0; background: rgba(15,23,42,0.55); z-index: 950; display: none; align-items: center; justify-content: center; padding: 20px; }
 .dialog-card { background: #fff; border-radius: 12px; padding: 22px; width: 100%; max-width: 380px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); }
 #printModal { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 500; display: none; align-items: center; justify-content: center; padding: 20px; }
-.receipt-box { background: #fff; padding: 20px; border-radius: 10px; max-height: 90vh; overflow-y: auto; }
-#receiptContent { font-family: monospace; font-size: 12px; color: #000; margin: 0 auto; }
+.receipt-box { background: #fff; padding: 16px; border-radius: 10px; max-height: 90vh; overflow-y: auto; max-width: 95vw; }
+
+/* STRUK / NOTA - RATA KANAN PRESISI TANPA KEPOTONG MARGIN */
+#receiptContent {
+  font-family: 'Courier New', Courier, monospace;
+  font-size: 11.5px;
+  color: #000;
+  margin: 0 auto;
+  box-sizing: border-box;
+  padding: 4px 6px;
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+.rc-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 6px;
+  line-height: 1.38;
+  width: 100%;
+  box-sizing: border-box;
+}
+.rc-row.rc-bold { font-weight: 700; }
+.rc-lbl { flex: 0 0 auto; white-space: nowrap; }
+.rc-val { flex: 1 1 auto; text-align: right; word-break: break-word; min-width: 0; }
 
 @media (max-width: 900px) {
   .sidebar { transform: translateX(-100%); }
@@ -344,11 +462,22 @@ table.form-table td.td-label { background: #f8fafc; font-weight: 600; color: #33
   .main-wrap { margin-left: 0; }
   .menu-toggle { display: block; }
   .pos-grid, .trx-layout, .pc-grid-info { grid-template-columns: 1fr; }
+  .po-kpi-grid { grid-template-columns: repeat(2, 1fr); }
   .content { padding: 12px; }
   .col-1, .col-2, .col-3, .col-4, .col-5, .col-6, .col-7, .col-8, .col-9, .col-10 { grid-column: span 12; }
 }
 @media print {
   body * { visibility: hidden; }
   #receiptContent, #receiptContent * { visibility: visible; }
-  #receiptContent { position: absolute; left: 0; top: 0; width: 100%; }
+  #receiptContent {
+    position: absolute; left: 0; top: 0;
+    width: 100% !important; max-width: 100% !important;
+    box-sizing: border-box; padding: 2px 6px; margin: 0;
+  }
+  #poPrintableArea, #poPrintableArea * { visibility: visible; }
+  #poPrintableArea {
+    position: absolute; left: 0; top: 0;
+    width: 100% !important; max-width: 100% !important;
+    box-sizing: border-box; padding: 8px; margin: 0;
+  }
 }
