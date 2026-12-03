@@ -1,5 +1,6 @@
 /* ============================================================================
-   JS_JUAL.JS - KASIR PENJUALAN (PROMO, BUNDLING, GROSIR, STRUK) & RETUR JUAL
+   JS_JUAL.JS - KASIR PENJUALAN (PROMO, BUNDLING, GROSIR, KONTROL STOK, STRUK)
+   & RETUR JUAL
    ============================================================================ */
 function getActivePromoForProduct(produkId) {
   const tgl = today();
@@ -7,6 +8,29 @@ function getActivePromoForProduct(produkId) {
     String(pr.ProdukID) === String(produkId) && pr.Status === 'Aktif' &&
     (!pr.TanggalMulai || tgl >= pr.TanggalMulai) && (!pr.TanggalSelesai || tgl <= pr.TanggalSelesai)
   );
+}
+
+function getEffectiveAvailableStock(produkId) {
+  const p = (DB.Produk || []).find(x => x.ID === produkId);
+  if (!p) return 0;
+  let stok = Number(p.Stok) || 0;
+  if (EDIT_POS_ID) {
+    const oldInv = (DB.Penjualan || []).find(x => x.ID === EDIT_POS_ID);
+    if (oldInv) {
+      let oldItems = [];
+      try { oldItems = JSON.parse(oldInv.ItemsJSON || '[]'); } catch (e) {}
+      oldItems.forEach(it => {
+        if (it.isBundling && Array.isArray(it.bundleItems)) {
+          it.bundleItems.forEach(comp => {
+            if (comp.produkId === produkId) stok += (Number(comp.qty) || 0) * (Number(it.qty) || 0);
+          });
+        } else if (it.produkId === produkId) {
+          stok += Number(it.qty) || 0;
+        }
+      });
+    }
+  }
+  return stok;
 }
 
 function hitungHargaProduk(p, qty) {
@@ -32,17 +56,26 @@ function hitungHargaProduk(p, qty) {
 
 function renderKasir() {
   const list = DB.Penjualan || [];
-  const custOpts = (DB.Customer || []).map(c => `<option value="${c.ID}">${c.Nama} (${c.Kelompok} - Diskon ${c.DiskonPersen}%)</option>`).join('');
+  const custOpts = (DB.Customer || []).map(c => {
+    const disc = typeof getGroupDiscount === 'function' ? getGroupDiscount(c.Kelompok) : (Number(c.DiskonPersen) || 0);
+    return `<option value="${c.ID}">${c.Nama} (${c.Kelompok} - Diskon ${disc}%)</option>`;
+  }).join('');
   const activeBundles = (DB.Bundling || []).filter(b => b.Status === 'Aktif');
+  const policy = typeof getStockSellPolicy === 'function' ? getStockSellPolicy() : 'block';
 
   document.getElementById('mainContent').innerHTML = `
-    ${renderSubTabBar('Riwayat Penjualan', list.length)}
+    ${renderSubTabBar('Riwayat Penjualan', list.length, 'Kasir Penjualan')}
     <div id="tabPanel_form" class="acc-panel" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
       <div class="pos-grid">
         <div class="card">
           <div class="card-header">
             <div class="card-title">${EDIT_POS_ID ? 'Edit Transaksi Kasir' : 'Input Item Penjualan'}</div>
-            <div style="display:flex; gap:6px;"><span class="kbd-hint">F2: Scan</span><span class="kbd-hint">F4: Bayar</span></div>
+            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <span class="badge ${policy === 'block' ? 'badge-red' : 'badge-amber'}" style="cursor:pointer;" onclick="navigate('setting_stok')" title="Klik untuk ubah aturan stok">
+                ${policy === 'block' ? 'Stok <= 0: Diblokir' : 'Stok <= 0: Peringatan'}
+              </span>
+              <span class="kbd-hint">F2: Scan</span><span class="kbd-hint">F4: Bayar</span>
+            </div>
           </div>
           <div class="table-wrap" style="margin-bottom:10px;">
             <table class="form-table">
@@ -146,7 +179,11 @@ function setPosPreviewItem(item) {
     box.innerHTML = `<div><span class="badge badge-blue">${bd.KodeBundling}</span> <span class="badge badge-amber">BUNDLING</span> <b>${bd.NamaBundling}</b></div><div>Harga: <b>${rp(bd.HargaBundling)}</b></div>`;
   } else {
     const p = item.data, calc = hitungHargaProduk(p, 1);
-    box.innerHTML = `<div><span class="badge badge-blue">${p.Kode}</span> <b>${p.Nama}</b></div><div>Harga: <b>${rp(calc.hargaSatuan)}</b> (${calc.info}) | Stok: <b>${p.Stok} ${p.Satuan || ''}</b></div>`;
+    const avail = getEffectiveAvailableStock(p.ID);
+    const stokBadge = (p.Tipe === 'Barang' && avail <= 0)
+      ? `<span class="badge badge-red">Stok: ${avail} ${p.Satuan || ''}</span>`
+      : `<b>${avail} ${p.Satuan || ''}</b>`;
+    box.innerHTML = `<div><span class="badge badge-blue">${p.Kode}</span> <b>${p.Nama}</b></div><div>Harga: <b>${rp(calc.hargaSatuan)}</b> (${calc.info}) | Stok: ${stokBadge}</div>`;
   }
   if (qtyEl) { qtyEl.value = 1; qtyEl.focus(); qtyEl.select(); }
 }
@@ -182,6 +219,27 @@ function quickAddBundlingToCart(bundlingId) {
   commitPosItem();
 }
 
+function validateStockBeforeCartChange(produkId, targetTotalQty) {
+  const p = (DB.Produk || []).find(x => x.ID === produkId);
+  if (!p || p.Tipe !== 'Barang') return { ok: true, warning: false };
+  const avail = getEffectiveAvailableStock(produkId);
+  const policy = typeof getStockSellPolicy === 'function' ? getStockSellPolicy() : 'block';
+
+  if (avail <= 0 || targetTotalQty > avail) {
+    if (policy === 'block') {
+      showAlertModal(
+        `Stok tidak mencukupi!\nProduk: "${p.Nama}"\nSisa Stok: ${avail} ${p.Satuan || ''}\nQty Diminta: ${targetTotalQty}\n\nPenjualan diblokir sesuai pengaturan stok <= 0.`,
+        'Stok Kosong / Kurang'
+      );
+      return { ok: false, warning: false };
+    } else {
+      toast(`Peringatan: Stok "${p.Nama}" tersisa ${avail} (akan menjadi minus)!`);
+      return { ok: true, warning: true, avail, nama: p.Nama };
+    }
+  }
+  return { ok: true, warning: false };
+}
+
 function commitPosItem() {
   const scanEl = document.getElementById('pos_scan');
   let item = SELECTED_POS_ITEM;
@@ -198,12 +256,23 @@ function commitPosItem() {
     const exist = POS_CART.find(c => c.isBundling && c.bundlingId === bd.ID);
     const newQty = exist ? exist.qty + qty : qty;
     let bItems = []; try { bItems = JSON.parse(bd.ItemsJSON || '[]'); } catch (e) {}
+
+    // Validasi stok komponen bundling
+    for (const comp of bItems) {
+      const check = validateStockBeforeCartChange(comp.produkId, (Number(comp.qty) || 1) * newQty);
+      if (!check.ok) return;
+    }
+
     if (exist) { exist.qty = newQty; exist.subtotal = Number(bd.HargaBundling) * newQty; }
     else POS_CART.push({ isBundling: true, bundlingId: bd.ID, produkId: bd.ID, kode: bd.KodeBundling, sku: bd.Barcode || '', nama: bd.NamaBundling, kategori: 'Bundling', supplier: 'Bundling', tipe: 'Bundling', qty: newQty, harga: Number(bd.HargaBundling), subtotal: Number(bd.HargaBundling) * newQty, info: 'Paket Bundling', bundleItems: bItems });
   } else {
     const p = item.data;
     const exist = POS_CART.find(c => !c.isBundling && c.produkId === p.ID);
     const newQty = exist ? exist.qty + qty : qty;
+
+    const check = validateStockBeforeCartChange(p.ID, newQty);
+    if (!check.ok) return;
+
     const calc = hitungHargaProduk(p, newQty);
     const lastSup = getLastSupplierForProduct(p.ID) || 'Umum';
     if (exist) { exist.qty = newQty; exist.harga = calc.hargaSatuan; exist.subtotal = calc.subtotal; exist.info = calc.info; exist.supplier = lastSup; }
@@ -221,8 +290,15 @@ function updatePosCartQty(idx, val) {
   const item = POS_CART[idx];
   if (!item) return;
   const newQty = Math.max(1, Number(val) || 1);
-  if (item.isBundling) { item.qty = newQty; item.subtotal = item.harga * newQty; }
-  else {
+  if (item.isBundling) {
+    for (const comp of (item.bundleItems || [])) {
+      const check = validateStockBeforeCartChange(comp.produkId, (Number(comp.qty) || 1) * newQty);
+      if (!check.ok) { renderPosCart(); return; }
+    }
+    item.qty = newQty; item.subtotal = item.harga * newQty;
+  } else {
+    const check = validateStockBeforeCartChange(item.produkId, newQty);
+    if (!check.ok) { renderPosCart(); return; }
     const p = (DB.Produk || []).find(x => x.ID === item.produkId);
     if (p) { const calc = hitungHargaProduk(p, newQty); item.qty = newQty; item.harga = calc.hargaSatuan; item.subtotal = calc.subtotal; item.info = calc.info; }
     else { item.qty = newQty; item.subtotal = item.harga * newQty; }
@@ -235,16 +311,25 @@ function removePosCart(idx) { POS_CART.splice(idx, 1); renderPosCart(); }
 function renderPosCart() {
   const tbody = document.getElementById('posCartBody');
   if (!tbody) return;
-  tbody.innerHTML = POS_CART.map((it, idx) => `
-    <tr>
-      <td><b>${it.nama}</b><br><small style="color:var(--muted);">${it.kode}${it.sku ? ' | ' + it.sku : ''}</small></td>
-      <td style="width:85px;"><input type="number" min="1" value="${it.qty}" class="form-control" style="padding:4px 6px; width:72px; text-align:center;" onchange="updatePosCartQty(${idx}, this.value)"></td>
-      <td>${rp(it.harga)}</td>
-      <td><span class="badge ${it.isBundling ? 'badge-amber' : 'badge-green'}">${it.info}</span></td>
-      <td><b>${rp(it.subtotal)}</b></td>
-      <td><button class="btn btn-danger btn-sm" onclick="removePosCart(${idx})"><i class="fa-solid fa-xmark"></i></button></td>
-    </tr>
-  `).join('') || '<tr><td colspan="6" style="text-align:center;color:#94a3b8;">Keranjang masih kosong</td></tr>';
+  tbody.innerHTML = POS_CART.map((it, idx) => {
+    let stockWarnTag = '';
+    if (!it.isBundling && it.tipe === 'Barang') {
+      const avail = getEffectiveAvailableStock(it.produkId);
+      if (avail <= 0 || it.qty > avail) {
+        stockWarnTag = ` <span class="badge badge-red"><i class="fa-solid fa-triangle-exclamation"></i> Stok: ${avail}</span>`;
+      }
+    }
+    return `
+      <tr>
+        <td><b>${it.nama}</b>${stockWarnTag}<br><small style="color:var(--muted);">${it.kode}${it.sku ? ' | ' + it.sku : ''}</small></td>
+        <td style="width:85px;"><input type="number" min="1" value="${it.qty}" class="form-control" style="padding:4px 6px; width:72px; text-align:center;" onchange="updatePosCartQty(${idx}, this.value)"></td>
+        <td>${rp(it.harga)}</td>
+        <td><span class="badge ${it.isBundling ? 'badge-amber' : 'badge-green'}">${it.info}</span></td>
+        <td><b>${rp(it.subtotal)}</b></td>
+        <td><button class="btn btn-danger btn-sm" onclick="removePosCart(${idx})"><i class="fa-solid fa-xmark"></i></button></td>
+      </tr>
+    `;
+  }).join('') || '<tr><td colspan="6" style="text-align:center;color:#94a3b8;">Keranjang masih kosong</td></tr>';
   updatePosSummary();
 }
 
@@ -252,7 +337,7 @@ function updatePosSummary() {
   const sub = POS_CART.reduce((s, it) => s + Number(it.subtotal), 0);
   const cid = document.getElementById('pos_cust')?.value;
   const cust = (DB.Customer || []).find(c => c.ID === cid);
-  const discPct = cust ? Number(cust.DiskonPersen) : 0;
+  const discPct = cust ? (typeof getGroupDiscount === 'function' ? getGroupDiscount(cust.Kelompok) : Number(cust.DiskonPersen)) : 0;
   const discNom = Math.round(sub * discPct / 100);
   const total = sub - discNom;
   const bayar = Number(document.getElementById('pos_bayar')?.value) || 0;
@@ -266,8 +351,7 @@ function updatePosSummary() {
   return { sub, cust, discPct, discNom, total, bayar, kembali };
 }
 
-function savePenjualan() {
-  if (POS_CART.length === 0) return showAlertModal('Keranjang masih kosong!');
+function executeSavePenjualan() {
   const s = updatePosSummary();
   submitCRUD('Penjualan', {
     ID: EDIT_POS_ID || '', NoFaktur: document.getElementById('pos_faktur').value,
@@ -280,6 +364,42 @@ function savePenjualan() {
     renderKasir();
     openReceipt(res.id);
   });
+}
+
+function savePenjualan() {
+  if (POS_CART.length === 0) return showAlertModal('Keranjang masih kosong!');
+  const policy = typeof getStockSellPolicy === 'function' ? getStockSellPolicy() : 'block';
+  const minusItems = [];
+
+  for (const it of POS_CART) {
+    if (it.isBundling) {
+      for (const comp of (it.bundleItems || [])) {
+        const avail = getEffectiveAvailableStock(comp.produkId);
+        const req = (Number(comp.qty) || 1) * Number(it.qty);
+        if (avail <= 0 || req > avail) minusItems.push(`${comp.nama} (Stok: ${avail}, Jual: ${req})`);
+      }
+    } else if (it.tipe === 'Barang') {
+      const avail = getEffectiveAvailableStock(it.produkId);
+      if (avail <= 0 || Number(it.qty) > avail) minusItems.push(`${it.nama} (Stok: ${avail}, Jual: ${it.qty})`);
+    }
+  }
+
+  if (minusItems.length > 0) {
+    if (policy === 'block') {
+      return showAlertModal(
+        `Transaksi ditolak karena stok <= 0 / kurang pada item:\n• ${minusItems.join('\n• ')}`,
+        'Penjualan Diblokir'
+      );
+    } else {
+      return showConfirmModal(
+        `Peringatan Stok <= 0 / Minus:\n${minusItems.join(', ')}.\n\nTetap lanjutkan transaksi penjualan ini?`,
+        () => executeSavePenjualan(),
+        'Peringatan Stok Minus'
+      );
+    }
+  }
+
+  executeSavePenjualan();
 }
 
 function editPenjualan(id) {
@@ -300,7 +420,7 @@ function resetKasir() { POS_CART = []; EDIT_POS_ID = null; SELECTED_POS_ITEM = n
 function openReceipt(id) {
   const r = DB.Penjualan.find(x => x.ID === id);
   if (!r) return;
-  const prt = (DB.SettingPrinter || [])[0] || { NamaToko: 'VisPOS', AlamatToko: '', Telepon: '', UkuranKertas: '58mm', FooterStruk: 'Terima kasih' };
+  const prt = (DB.SettingPrinter || [])[0] || { NamaToko: 'JumPos', AlamatToko: '', Telepon: '', UkuranKertas: '58mm', FooterStruk: 'Terima kasih' };
   const width = prt.UkuranKertas === '80mm' ? '300px' : (prt.UkuranKertas === 'A4' ? '500px' : '220px');
   let items = []; try { items = JSON.parse(r.ItemsJSON || '[]'); } catch(e) {}
   document.getElementById('receiptContent').style.width = width;
@@ -326,7 +446,7 @@ function renderReturJual() {
   const list = DB.ReturPenjualan || [];
   const prodOpts = (DB.Produk || []).map(p => `<option value="${p.ID}">[${p.Kode}${p.SKU ? ' | ' + p.SKU : ''}] ${p.Nama}</option>`).join('');
   document.getElementById('mainContent').innerHTML = `
-    ${renderSubTabBar('Daftar Retur Penjualan', list.length)}
+    ${renderSubTabBar('Daftar Retur Penjualan', list.length, 'Input Retur Jual')}
     <div id="tabPanel_form" class="acc-panel" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
       <div class="card">
         <div class="card-header"><div class="card-title">Input Kasir Retur Penjualan</div></div>
@@ -392,4 +512,3 @@ function saveRJ(e) {
     Alasan: document.getElementById('rj_Alasan').value, Kasir: USER.Nama
   });
 }
-
