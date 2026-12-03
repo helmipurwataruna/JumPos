@@ -19,24 +19,26 @@ function getSB() {
 
 /* --- PEMETAAN TABEL & KOLOM (APP PascalCase <-> POSTGRES snake_case) --- */
 const TABLE_MAP = {
-  Users:          { table: 'users',           cols: { ID:'id', AuthUID:'auth_uid', Username:'username', Email:'email', Password:'password', Nama:'nama', Role:'role', AksesMenu:'akses_menu' } },
-  Kategori:       { table: 'kategori',        cols: { ID:'id', Kode:'kode', Nama:'nama', Keterangan:'keterangan' } },
-  Produk:         { table: 'produk',          cols: { ID:'id', Kode:'kode', SKU:'sku', Nama:'nama', Tipe:'tipe', Kategori:'kategori', Satuan:'satuan', PakaiPPN:'pakai_ppn', PPNPersen:'ppn_persen', HargaBeliSebelumPPN:'harga_beli_sebelum_ppn', HargaBeliSesudahPPN:'harga_beli_sesudah_ppn', DiskonBeli:'diskon_beli', MarginSetelahDisc:'margin_setelah_disc', DasarMarginSebelumPPN:'dasar_margin_sebelum_ppn', DasarMarginSesudahPPN:'dasar_margin_sesudah_ppn', PatokanMargin:'patokan_margin', MarginRiil:'margin_riil', HargaJualSebelumPPN:'harga_jual_sebelum_ppn', HargaJualSesudahPPN:'harga_jual_sesudah_ppn', HPP:'hpp', HargaNormal:'harga_normal', GrosirJSON:'grosir_json', Stok:'stok' }, jsonCols: ['GrosirJSON'], numCols: ['PPNPersen','HargaBeliSebelumPPN','HargaBeliSesudahPPN','DiskonBeli','MarginSetelahDisc','DasarMarginSebelumPPN','DasarMarginSesudahPPN','MarginRiil','HargaJualSebelumPPN','HargaJualSesudahPPN','HPP','HargaNormal','Stok'] },
-  Promo:          { table: 'promo',           cols: { ID:'id', KodePromo:'kode_promo', NamaPromo:'nama_promo', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaNormal:'harga_normal', HargaPromo:'harga_promo', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['HargaNormal','HargaPromo'] },
-  Bundling:       { table: 'bundling',        cols: { ID:'id', KodeBundling:'kode_bundling', Barcode:'barcode', NamaBundling:'nama_bundling', ItemsJSON:'items_json', TotalNormal:'total_normal', HargaBundling:'harga_bundling', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, jsonCols: ['ItemsJSON'], dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['TotalNormal','HargaBundling'] },
-  Customer:       { table: 'customer',        cols: { ID:'id', Kode:'kode', Nama:'nama', Kelompok:'kelompok', DiskonPersen:'diskon_persen', Telepon:'telepon', Alamat:'alamat' }, numCols: ['DiskonPersen'] },
-  Supplier:       { table: 'supplier',        cols: { ID:'id', Kode:'kode', Nama:'nama', Kontak:'kontak', Telepon:'telepon', Alamat:'alamat' } },
-  Penjualan:      { table: 'penjualan',       cols: { ID:'id', NoFaktur:'no_faktur', Tanggal:'tanggal', Kasir:'kasir', CustomerID:'customer_id', CustomerNama:'customer_nama', DiskonPersen:'diskon_persen', Subtotal:'subtotal', DiskonNominal:'diskon_nominal', Total:'total', Bayar:'bayar', Kembali:'kembali', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['DiskonPersen','Subtotal','DiskonNominal','Total','Bayar','Kembali'] },
-  ReturPenjualan: { table: 'retur_penjualan', cols: { ID:'id', NoRetur:'no_retur', Tanggal:'tanggal', NoFaktur:'no_faktur', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', Harga:'harga', Total:'total', Alasan:'alasan', Kasir:'kasir' }, dateCols: ['Tanggal'], numCols: ['Qty','Harga','Total'] },
-  Pembelian:      { table: 'pembelian',       cols: { ID:'id', NoPembelian:'no_pembelian', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
-  ReturPembelian: { table: 'retur_pembelian', cols: { ID:'id', NoReturBeli:'no_retur_beli', Tanggal:'tanggal', NoPembelian:'no_pembelian', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Alasan:'alasan' }, dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
-  StockOpname:    { table: 'stock_opname',    cols: { ID:'id', NoOpname:'no_opname', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', StokSistem:'stok_sistem', StokFisik:'stok_fisik', Selisih:'selisih', Keterangan:'keterangan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['StokSistem','StokFisik','Selisih'] },
-  RevisiStock:    { table: 'revisi_stock',    cols: { ID:'id', NoRevisi:'no_revisi', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Qty:'qty', Alasan:'alasan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['Qty'] },
-  PurchaseOrder:  { table: 'purchase_order',  cols: { ID:'id', NoPO:'no_po', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', QtyOrder:'qty_order', HargaEstimasi:'harga_estimasi', TotalEstimasi:'total_estimasi', KelasPareto:'kelas_pareto', Status:'status' }, dateCols: ['Tanggal'], numCols: ['QtyOrder','HargaEstimasi','TotalEstimasi'] },
-  MutasiStok:     { table: 'mutasi_stok',     cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Masuk:'masuk', Keluar:'keluar', SaldoAkhir:'saldo_akhir', Referensi:'referensi', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Masuk','Keluar','SaldoAkhir'] },
-  LogHarga:       { table: 'log_harga',       cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaLama:'harga_lama', HargaBaru:'harga_baru', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['HargaLama','HargaBaru'] },
-  LogProduk:      { table: 'log_produk',      cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Aksi:'aksi', User:'user_nama', Keterangan:'keterangan' }, dateCols: ['Tanggal'] },
-  SettingPrinter: { table: 'setting_printer', cols: { ID:'id', NamaProfile:'nama_profile', NamaToko:'nama_toko', AlamatToko:'alamat_toko', Telepon:'telepon', UkuranKertas:'ukuran_kertas', FooterStruk:'footer_struk', AutoPrint:'auto_print' } }
+  Users:            { table: 'users',             cols: { ID:'id', AuthUID:'auth_uid', Username:'username', Email:'email', Password:'password', Nama:'nama', Role:'role', AksesMenu:'akses_menu' } },
+  Kategori:         { table: 'kategori',          cols: { ID:'id', Kode:'kode', Nama:'nama', Keterangan:'keterangan' } },
+  Produk:           { table: 'produk',            cols: { ID:'id', Kode:'kode', SKU:'sku', Nama:'nama', Tipe:'tipe', Kategori:'kategori', Satuan:'satuan', PakaiPPN:'pakai_ppn', PPNPersen:'ppn_persen', HargaBeliSebelumPPN:'harga_beli_sebelum_ppn', HargaBeliSesudahPPN:'harga_beli_sesudah_ppn', DiskonBeli:'diskon_beli', MarginSetelahDisc:'margin_setelah_disc', DasarMarginSebelumPPN:'dasar_margin_sebelum_ppn', DasarMarginSesudahPPN:'dasar_margin_sesudah_ppn', PatokanMargin:'patokan_margin', MarginRiil:'margin_riil', HargaJualSebelumPPN:'harga_jual_sebelum_ppn', HargaJualSesudahPPN:'harga_jual_sesudah_ppn', HPP:'hpp', HargaNormal:'harga_normal', GrosirJSON:'grosir_json', Stok:'stok' }, jsonCols: ['GrosirJSON'], numCols: ['PPNPersen','HargaBeliSebelumPPN','HargaBeliSesudahPPN','DiskonBeli','MarginSetelahDisc','DasarMarginSebelumPPN','DasarMarginSesudahPPN','MarginRiil','HargaJualSebelumPPN','HargaJualSesudahPPN','HPP','HargaNormal','Stok'] },
+  Promo:            { table: 'promo',             cols: { ID:'id', KodePromo:'kode_promo', NamaPromo:'nama_promo', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaNormal:'harga_normal', HargaPromo:'harga_promo', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['HargaNormal','HargaPromo'] },
+  Bundling:         { table: 'bundling',          cols: { ID:'id', KodeBundling:'kode_bundling', Barcode:'barcode', NamaBundling:'nama_bundling', ItemsJSON:'items_json', TotalNormal:'total_normal', HargaBundling:'harga_bundling', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, jsonCols: ['ItemsJSON'], dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['TotalNormal','HargaBundling'] },
+  Customer:         { table: 'customer',          cols: { ID:'id', Kode:'kode', Nama:'nama', Kelompok:'kelompok', DiskonPersen:'diskon_persen', Telepon:'telepon', Alamat:'alamat' }, numCols: ['DiskonPersen'] },
+  Supplier:         { table: 'supplier',          cols: { ID:'id', Kode:'kode', Nama:'nama', Kontak:'kontak', Telepon:'telepon', Alamat:'alamat' } },
+  Penjualan:        { table: 'penjualan',         cols: { ID:'id', NoFaktur:'no_faktur', Tanggal:'tanggal', Shift:'shift', Kasir:'kasir', CustomerID:'customer_id', CustomerNama:'customer_nama', DiskonPersen:'diskon_persen', Subtotal:'subtotal', DiskonNominal:'diskon_nominal', Total:'total', MetodeBayar:'metode_bayar', Bayar:'bayar', Kembali:'kembali', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['DiskonPersen','Subtotal','DiskonNominal','Total','Bayar','Kembali'] },
+  ReturPenjualan:   { table: 'retur_penjualan',   cols: { ID:'id', NoRetur:'no_retur', Tanggal:'tanggal', NoFaktur:'no_faktur', CustomerNama:'customer_nama', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', Harga:'harga', Total:'total', Alasan:'alasan', Kasir:'kasir', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['Qty','Harga','Total'] },
+  Pembelian:        { table: 'pembelian',         cols: { ID:'id', NoPembelian:'no_pembelian', Tanggal:'tanggal', TanggalFaktur:'tanggal_faktur', Supplier:'supplier', Petugas:'petugas', TermasukPPN:'termasuk_ppn', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', JumlahFaktur:'jumlah_faktur', DiskonFaktur:'diskon_faktur', PPNNominal:'ppn_nominal', Total:'total', Keterangan:'keterangan', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal','TanggalFaktur'], numCols: ['Qty','HargaBeli','JumlahFaktur','DiskonFaktur','PPNNominal','Total'] },
+  ReturPembelian:   { table: 'retur_pembelian',   cols: { ID:'id', NoReturBeli:'no_retur_beli', Tanggal:'tanggal', NoPembelian:'no_pembelian', Supplier:'supplier', Petugas:'petugas', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Alasan:'alasan', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
+  StockOpname:      { table: 'stock_opname',      cols: { ID:'id', NoOpname:'no_opname', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', StokSistem:'stok_sistem', StokFisik:'stok_fisik', Selisih:'selisih', Keterangan:'keterangan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['StokSistem','StokFisik','Selisih'] },
+  RevisiStock:      { table: 'revisi_stock',      cols: { ID:'id', NoRevisi:'no_revisi', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Qty:'qty', Alasan:'alasan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['Qty'] },
+  PurchaseOrder:    { table: 'purchase_order',    cols: { ID:'id', NoPO:'no_po', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', QtyOrder:'qty_order', HargaEstimasi:'harga_estimasi', TotalEstimasi:'total_estimasi', KelasPareto:'kelas_pareto', Status:'status' }, dateCols: ['Tanggal'], numCols: ['QtyOrder','HargaEstimasi','TotalEstimasi'] },
+  MutasiStok:       { table: 'mutasi_stok',       cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Masuk:'masuk', Keluar:'keluar', SaldoAkhir:'saldo_akhir', Referensi:'referensi', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Masuk','Keluar','SaldoAkhir'] },
+  LogHarga:         { table: 'log_harga',         cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaLama:'harga_lama', HargaBaru:'harga_baru', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['HargaLama','HargaBaru'] },
+  LogProduk:        { table: 'log_produk',        cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Aksi:'aksi', User:'user_nama', Keterangan:'keterangan' }, dateCols: ['Tanggal'] },
+  SettingPrinter:   { table: 'setting_printer',   cols: { ID:'id', NamaProfile:'nama_profile', NamaToko:'nama_toko', AlamatToko:'alamat_toko', Telepon:'telepon', UkuranKertas:'ukuran_kertas', FooterStruk:'footer_struk', AutoPrint:'auto_print' } },
+  MetodePembayaran: { table: 'metode_pembayaran', cols: { ID:'id', Nama:'nama', Tipe:'tipe', Keterangan:'keterangan', Aktif:'aktif' } },
+  SetoranKasir:     { table: 'setoran_kasir',     cols: { ID:'id', NoSetoran:'no_setoran', Tanggal:'tanggal', Shift:'shift', Kasir:'kasir', ModalAwal:'modal_awal', TotalPenjualan:'total_penjualan', TotalTunai:'total_tunai', TotalNonTunai:'total_nontunai', RincianMetodeJSON:'rincian_metode_json', PengeluaranJSON:'pengeluaran_json', TotalPengeluaran:'total_pengeluaran', KasSeharusnya:'kas_seharusnya', KasFisik:'kas_fisik', Selisih:'selisih', Catatan:'catatan' }, jsonCols: ['RincianMetodeJSON', 'PengeluaranJSON'], dateCols: ['Tanggal'], numCols: ['ModalAwal','TotalPenjualan','TotalTunai','TotalNonTunai','TotalPengeluaran','KasSeharusnya','KasFisik','Selisih'] }
 };
 
 function rowFromDb(sheetName, row) {
@@ -262,14 +264,43 @@ const API = {
           }
         }
       } else if (sheetName === 'ReturPenjualan') {
-        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, -Number(oldRec.Qty), record.Tanggal, 'Edit Retur Jual', oldRec.NoRetur, 'Koreksi edit retur');
-        await rpcAdjustStock(record.ProdukID, Number(record.Qty), record.Tanggal, 'Retur Penjualan', record.NoRetur, record.Alasan);
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Edit Retur Jual', oldRec.NoRetur, 'Koreksi edit retur');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Retur Penjualan', record.NoRetur, record.Alasan);
+        }
       } else if (sheetName === 'Pembelian') {
-        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, -Number(oldRec.Qty), record.Tanggal, 'Edit Pembelian', oldRec.NoPembelian, 'Koreksi edit pembelian');
-        await rpcAdjustStock(record.ProdukID, Number(record.Qty), record.Tanggal, 'Pembelian', record.NoPembelian, 'Supplier: ' + record.Supplier);
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Edit Pembelian', oldRec.NoPembelian, 'Koreksi edit pembelian');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Pembelian', record.NoPembelian, 'Supplier: ' + record.Supplier);
+        }
       } else if (sheetName === 'ReturPembelian') {
-        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, Number(oldRec.Qty), record.Tanggal, 'Edit Retur Beli', oldRec.NoReturBeli, 'Koreksi edit retur beli');
-        await rpcAdjustStock(record.ProdukID, -Number(record.Qty), record.Tanggal, 'Retur Pembelian', record.NoReturBeli, record.Alasan);
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Edit Retur Beli', oldRec.NoReturBeli, 'Koreksi edit retur beli');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Retur Pembelian', record.NoReturBeli, record.Alasan);
       } else if (sheetName === 'StockOpname') {
         const delta = oldRec ? (Number(record.Selisih) - Number(oldRec.Selisih)) : Number(record.Selisih);
         await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Stock Opname', record.NoOpname, record.Keterangan);
@@ -321,11 +352,17 @@ const API = {
           }
         }
       } else if (sheetName === 'ReturPenjualan') {
-        await rpcAdjustStock(rec.ProdukID, -Number(rec.Qty), tglNow, 'Hapus Retur Jual', rec.NoRetur, 'Retur dihapus');
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, -Number(it.qty), tglNow, 'Hapus Retur Jual', rec.NoRetur, 'Retur dihapus');
       } else if (sheetName === 'Pembelian') {
-        await rpcAdjustStock(rec.ProdukID, -Number(rec.Qty), tglNow, 'Hapus Pembelian', rec.NoPembelian, 'Pembelian dihapus');
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, -Number(it.qty), tglNow, 'Hapus Pembelian', rec.NoPembelian, 'Pembelian dihapus');
       } else if (sheetName === 'ReturPembelian') {
-        await rpcAdjustStock(rec.ProdukID, Number(rec.Qty), tglNow, 'Hapus Retur Beli', rec.NoReturBeli, 'Retur beli dihapus');
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, Number(it.qty), tglNow, 'Hapus Retur Beli', rec.NoReturBeli, 'Retur beli dihapus');
       } else if (sheetName === 'RevisiStock') {
         const revDelta = rec.Jenis === 'Penambahan' ? -Number(rec.Qty) : Number(rec.Qty);
         await rpcAdjustStock(rec.ProdukID, revDelta, tglNow, 'Hapus Revisi Stok', rec.NoRevisi, 'Revisi dihapus');
