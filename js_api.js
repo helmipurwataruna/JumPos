@@ -1,0 +1,379 @@
+/* ============================================================================
+   JS_API.JS - JEMBATAN DATABASE SUPABASE (JUMPOS CLOUD)
+   ============================================================================ */
+const SUPABASE_URL = 'https://qlptfpzigrqrtezawxfo.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_rRmvmfizu79XJVqJjbc15A_pFFXHNSZ';
+const SESSION_STORAGE_KEY = 'jumpos_logged_user_id';
+
+let sbClient = null;
+
+function getSB() {
+  if (!sbClient) {
+    if (!window.supabase || !window.supabase.createClient) {
+      throw new Error('SDK Supabase belum termuat. Periksa koneksi internet.');
+    }
+    sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  }
+  return sbClient;
+}
+
+/* --- PEMETAAN TABEL & KOLOM (APP PascalCase <-> POSTGRES snake_case) --- */
+const TABLE_MAP = {
+  Users:          { table: 'users',           cols: { ID:'id', AuthUID:'auth_uid', Username:'username', Email:'email', Password:'password', Nama:'nama', Role:'role', AksesMenu:'akses_menu' } },
+  Kategori:       { table: 'kategori',        cols: { ID:'id', Kode:'kode', Nama:'nama', Keterangan:'keterangan' } },
+  Produk:         { table: 'produk',          cols: { ID:'id', Kode:'kode', SKU:'sku', Nama:'nama', Tipe:'tipe', Kategori:'kategori', Satuan:'satuan', PakaiPPN:'pakai_ppn', PPNPersen:'ppn_persen', HargaBeliSebelumPPN:'harga_beli_sebelum_ppn', HargaBeliSesudahPPN:'harga_beli_sesudah_ppn', DiskonBeli:'diskon_beli', MarginSetelahDisc:'margin_setelah_disc', DasarMarginSebelumPPN:'dasar_margin_sebelum_ppn', DasarMarginSesudahPPN:'dasar_margin_sesudah_ppn', PatokanMargin:'patokan_margin', MarginRiil:'margin_riil', HargaJualSebelumPPN:'harga_jual_sebelum_ppn', HargaJualSesudahPPN:'harga_jual_sesudah_ppn', HPP:'hpp', HargaNormal:'harga_normal', GrosirJSON:'grosir_json', Stok:'stok' }, jsonCols: ['GrosirJSON'], numCols: ['PPNPersen','HargaBeliSebelumPPN','HargaBeliSesudahPPN','DiskonBeli','MarginSetelahDisc','DasarMarginSebelumPPN','DasarMarginSesudahPPN','MarginRiil','HargaJualSebelumPPN','HargaJualSesudahPPN','HPP','HargaNormal','Stok'] },
+  Promo:          { table: 'promo',           cols: { ID:'id', KodePromo:'kode_promo', NamaPromo:'nama_promo', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaNormal:'harga_normal', HargaPromo:'harga_promo', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['HargaNormal','HargaPromo'] },
+  Bundling:       { table: 'bundling',        cols: { ID:'id', KodeBundling:'kode_bundling', Barcode:'barcode', NamaBundling:'nama_bundling', ItemsJSON:'items_json', TotalNormal:'total_normal', HargaBundling:'harga_bundling', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, jsonCols: ['ItemsJSON'], dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['TotalNormal','HargaBundling'] },
+  Customer:       { table: 'customer',        cols: { ID:'id', Kode:'kode', Nama:'nama', Kelompok:'kelompok', DiskonPersen:'diskon_persen', Telepon:'telepon', Alamat:'alamat' }, numCols: ['DiskonPersen'] },
+  Supplier:       { table: 'supplier',        cols: { ID:'id', Kode:'kode', Nama:'nama', Kontak:'kontak', Telepon:'telepon', Alamat:'alamat' } },
+  Penjualan:      { table: 'penjualan',       cols: { ID:'id', NoFaktur:'no_faktur', Tanggal:'tanggal', Kasir:'kasir', CustomerID:'customer_id', CustomerNama:'customer_nama', DiskonPersen:'diskon_persen', Subtotal:'subtotal', DiskonNominal:'diskon_nominal', Total:'total', Bayar:'bayar', Kembali:'kembali', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['DiskonPersen','Subtotal','DiskonNominal','Total','Bayar','Kembali'] },
+  ReturPenjualan: { table: 'retur_penjualan', cols: { ID:'id', NoRetur:'no_retur', Tanggal:'tanggal', NoFaktur:'no_faktur', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', Harga:'harga', Total:'total', Alasan:'alasan', Kasir:'kasir' }, dateCols: ['Tanggal'], numCols: ['Qty','Harga','Total'] },
+  Pembelian:      { table: 'pembelian',       cols: { ID:'id', NoPembelian:'no_pembelian', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
+  ReturPembelian: { table: 'retur_pembelian', cols: { ID:'id', NoReturBeli:'no_retur_beli', Tanggal:'tanggal', NoPembelian:'no_pembelian', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Alasan:'alasan' }, dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
+  StockOpname:    { table: 'stock_opname',    cols: { ID:'id', NoOpname:'no_opname', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', StokSistem:'stok_sistem', StokFisik:'stok_fisik', Selisih:'selisih', Keterangan:'keterangan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['StokSistem','StokFisik','Selisih'] },
+  RevisiStock:    { table: 'revisi_stock',    cols: { ID:'id', NoRevisi:'no_revisi', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Qty:'qty', Alasan:'alasan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['Qty'] },
+  PurchaseOrder:  { table: 'purchase_order',  cols: { ID:'id', NoPO:'no_po', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', QtyOrder:'qty_order', HargaEstimasi:'harga_estimasi', TotalEstimasi:'total_estimasi', KelasPareto:'kelas_pareto', Status:'status' }, dateCols: ['Tanggal'], numCols: ['QtyOrder','HargaEstimasi','TotalEstimasi'] },
+  MutasiStok:     { table: 'mutasi_stok',     cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Masuk:'masuk', Keluar:'keluar', SaldoAkhir:'saldo_akhir', Referensi:'referensi', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Masuk','Keluar','SaldoAkhir'] },
+  LogHarga:       { table: 'log_harga',       cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaLama:'harga_lama', HargaBaru:'harga_baru', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['HargaLama','HargaBaru'] },
+  LogProduk:      { table: 'log_produk',      cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Aksi:'aksi', User:'user_nama', Keterangan:'keterangan' }, dateCols: ['Tanggal'] },
+  SettingPrinter: { table: 'setting_printer', cols: { ID:'id', NamaProfile:'nama_profile', NamaToko:'nama_toko', AlamatToko:'alamat_toko', Telepon:'telepon', UkuranKertas:'ukuran_kertas', FooterStruk:'footer_struk', AutoPrint:'auto_print' } }
+};
+
+function rowFromDb(sheetName, row) {
+  const cfg = TABLE_MAP[sheetName];
+  const out = {};
+  const jsonCols = cfg.jsonCols || [];
+  for (const [appKey, dbCol] of Object.entries(cfg.cols)) {
+    let val = row[dbCol];
+    if (jsonCols.includes(appKey)) {
+      val = typeof val === 'string' ? val : JSON.stringify(val || []);
+    } else if (val === null || val === undefined) {
+      val = '';
+    }
+    out[appKey] = val;
+  }
+  return out;
+}
+
+function rowToDb(sheetName, rec) {
+  const cfg = TABLE_MAP[sheetName];
+  const out = {};
+  const jsonCols = cfg.jsonCols || [];
+  const dateCols = cfg.dateCols || [];
+  const numCols = cfg.numCols || [];
+  for (const [appKey, dbCol] of Object.entries(cfg.cols)) {
+    if (rec[appKey] === undefined) continue;
+    let val = rec[appKey];
+    if (jsonCols.includes(appKey)) {
+      val = typeof val === 'string' ? val : JSON.stringify(val || []);
+    } else if (numCols.includes(appKey)) {
+      val = (val === '' || val === null || isNaN(Number(val))) ? 0 : Number(val);
+    } else if (dateCols.includes(appKey)) {
+      val = val ? String(val) : null;
+    } else if (appKey === 'AuthUID' && !val) {
+      val = null;
+    }
+    out[dbCol] = val;
+  }
+  return out;
+}
+
+async function rpcAdjustStock(produkId, delta, tanggal, jenis, referensi, keterangan) {
+  if (!produkId || Number(delta) === 0) return;
+  const sb = getSB();
+  const { error } = await sb.rpc('adjust_product_stock', {
+    p_produk_id: String(produkId),
+    p_delta: Number(delta),
+    p_tanggal: tanggal || new Date().toISOString().split('T')[0],
+    p_jenis: String(jenis || 'Mutasi'),
+    p_referensi: String(referensi || '-'),
+    p_keterangan: String(keterangan || '')
+  });
+  if (error) throw error;
+}
+
+async function fetchTable(sheetName) {
+  const sb = getSB();
+  const cfg = TABLE_MAP[sheetName];
+  const { data, error } = await sb.from(cfg.table).select('*');
+  if (error) throw error;
+  return (data || []).map(r => rowFromDb(sheetName, r));
+}
+
+const API = {
+  async checkSession() {
+    try {
+      const uid = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (!uid) return null;
+      const sb = getSB();
+      const { data, error } = await sb.from('users').select('*').eq('id', uid).maybeSingle();
+      if (error || !data) {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        return null;
+      }
+      return rowFromDb('Users', data);
+    } catch (e) {
+      return null;
+    }
+  },
+
+  async login(identifier, password) {
+    try {
+      const sb = getSB();
+      const key = String(identifier || '').trim().toLowerCase();
+      const pass = String(password || '');
+      if (!key || !pass) return { success: false, message: 'Username dan password wajib diisi.' };
+
+      const { data, error } = await sb.from('users').select('*');
+      if (error) return { success: false, message: error.message };
+
+      const found = (data || []).find(u =>
+        String(u.username || '').trim().toLowerCase() === key ||
+        (u.email && String(u.email).trim().toLowerCase() === key)
+      );
+
+      if (!found || String(found.password || '') !== pass) {
+        return { success: false, message: 'Username/Email atau Password salah!' };
+      }
+
+      const user = rowFromDb('Users', found);
+      localStorage.setItem(SESSION_STORAGE_KEY, user.ID);
+      return { success: true, user };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal terhubung ke database JumPos.' };
+    }
+  },
+
+  async logout() {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  },
+
+  async changePassword(userKey, oldPass, newPass) {
+    try {
+      const sb = getSB();
+      const uid = localStorage.getItem(SESSION_STORAGE_KEY);
+      const { data, error } = await sb.from('users').select('*');
+      if (error) return { success: false, message: error.message };
+
+      const targetKey = String(userKey || '').trim().toLowerCase();
+      const found = (data || []).find(u =>
+        (uid && u.id === uid) ||
+        String(u.id || '').toLowerCase() === targetKey ||
+        String(u.username || '').toLowerCase() === targetKey ||
+        String(u.email || '').toLowerCase() === targetKey
+      );
+
+      if (!found) return { success: false, message: 'Akun user tidak ditemukan.' };
+      if (String(found.password || '') !== String(oldPass || '')) {
+        return { success: false, message: 'Password lama tidak sesuai!' };
+      }
+
+      const { error: updErr } = await sb.from('users').update({ password: String(newPass) }).eq('id', found.id);
+      if (updErr) return { success: false, message: updErr.message };
+      return { success: true, message: 'Password berhasil diperbarui!' };
+    } catch (e) {
+      return { success: false, message: e.message };
+    }
+  },
+
+  async getAllData() {
+    const names = Object.keys(TABLE_MAP);
+    const results = await Promise.all(names.map(n => fetchTable(n)));
+    const dbObj = {};
+    names.forEach((n, i) => { dbObj[n] = results[i]; });
+    return dbObj;
+  },
+
+  async saveRecord(sheetName, record, userName) {
+    try {
+      const sb = getSB();
+      const cfg = TABLE_MAP[sheetName];
+      const tglNow = new Date().toISOString().split('T')[0];
+
+      let oldRec = null;
+      if (record.ID) {
+        const { data: oldRow } = await sb.from(cfg.table).select('*').eq('id', record.ID).maybeSingle();
+        if (oldRow) oldRec = rowFromDb(sheetName, oldRow);
+      } else {
+        record.ID = sheetName.slice(0, 3).toUpperCase() + '-' + Date.now();
+      }
+
+      // Validasi khusus Users: cegah username kembar & pertahankan password lama jika dikosongkan saat edit
+      if (sheetName === 'Users') {
+        const { data: allUsers } = await sb.from('users').select('id, username');
+        const uname = String(record.Username || '').trim().toLowerCase();
+        const dup = (allUsers || []).find(u => u.id !== record.ID && String(u.username || '').trim().toLowerCase() === uname);
+        if (dup) {
+          return { success: false, message: `Username "${record.Username}" sudah dipakai user lain!` };
+        }
+        if (oldRec && !record.Password) {
+          record.Password = oldRec.Password;
+        }
+      }
+
+      if (sheetName === 'Produk') {
+        record.Stok = oldRec ? (Number(oldRec.Stok) || 0) : 0;
+      }
+      if (sheetName === 'StockOpname') {
+        record.Selisih = (Number(record.StokFisik) || 0) - (Number(record.StokSistem) || 0);
+      }
+
+      const payload = rowToDb(sheetName, record);
+      const { error } = await sb.from(cfg.table).upsert(payload, { onConflict: 'id' });
+      if (error) throw error;
+
+      // Efek samping log & mutasi stok atomik
+      if (sheetName === 'Produk') {
+        if (!oldRec) {
+          await sb.from('log_produk').insert({
+            id: 'LPR-' + Date.now(), tanggal: tglNow, produk_id: record.ID, produk_nama: record.Nama,
+            aksi: 'BARU', user_nama: userName || 'System',
+            keterangan: 'Kode: ' + record.Kode + (record.SKU ? ' | SKU: ' + record.SKU : '')
+          });
+        } else if (Number(oldRec.HargaNormal) !== Number(record.HargaNormal)) {
+          await sb.from('log_harga').insert({
+            id: 'LHG-' + Date.now(), tanggal: tglNow, produk_id: record.ID, produk_nama: record.Nama,
+            harga_lama: Number(oldRec.HargaNormal), harga_baru: Number(record.HargaNormal), user_nama: userName || 'System'
+          });
+        }
+      } else if (sheetName === 'Penjualan') {
+        if (oldRec) {
+          let oldItems = [];
+          try { oldItems = JSON.parse(oldRec.ItemsJSON || '[]'); } catch (e) {}
+          for (const it of oldItems) {
+            if (it.isBundling && Array.isArray(it.bundleItems)) {
+              for (const comp of it.bundleItems) {
+                await rpcAdjustStock(comp.produkId, Number(comp.qty) * Number(it.qty), record.Tanggal, 'Revisi Penjualan', oldRec.NoFaktur, 'Batal bundling edit faktur');
+              }
+            } else {
+              await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Revisi Penjualan', oldRec.NoFaktur, 'Batal item edit faktur');
+            }
+          }
+        }
+        let newItems = [];
+        try { newItems = JSON.parse(record.ItemsJSON || '[]'); } catch (e) {}
+        for (const it of newItems) {
+          if (it.isBundling && Array.isArray(it.bundleItems)) {
+            for (const comp of it.bundleItems) {
+              await rpcAdjustStock(comp.produkId, -(Number(comp.qty) * Number(it.qty)), record.Tanggal, 'Penjualan Bundling', record.NoFaktur, 'Paket: ' + it.nama);
+            }
+          } else {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Penjualan', record.NoFaktur, 'Customer: ' + record.CustomerNama);
+          }
+        }
+      } else if (sheetName === 'ReturPenjualan') {
+        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, -Number(oldRec.Qty), record.Tanggal, 'Edit Retur Jual', oldRec.NoRetur, 'Koreksi edit retur');
+        await rpcAdjustStock(record.ProdukID, Number(record.Qty), record.Tanggal, 'Retur Penjualan', record.NoRetur, record.Alasan);
+      } else if (sheetName === 'Pembelian') {
+        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, -Number(oldRec.Qty), record.Tanggal, 'Edit Pembelian', oldRec.NoPembelian, 'Koreksi edit pembelian');
+        await rpcAdjustStock(record.ProdukID, Number(record.Qty), record.Tanggal, 'Pembelian', record.NoPembelian, 'Supplier: ' + record.Supplier);
+      } else if (sheetName === 'ReturPembelian') {
+        if (oldRec) await rpcAdjustStock(oldRec.ProdukID, Number(oldRec.Qty), record.Tanggal, 'Edit Retur Beli', oldRec.NoReturBeli, 'Koreksi edit retur beli');
+        await rpcAdjustStock(record.ProdukID, -Number(record.Qty), record.Tanggal, 'Retur Pembelian', record.NoReturBeli, record.Alasan);
+      } else if (sheetName === 'StockOpname') {
+        const delta = oldRec ? (Number(record.Selisih) - Number(oldRec.Selisih)) : Number(record.Selisih);
+        await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Stock Opname', record.NoOpname, record.Keterangan);
+      } else if (sheetName === 'RevisiStock') {
+        if (oldRec) {
+          const oldDelta = oldRec.Jenis === 'Penambahan' ? -Number(oldRec.Qty) : Number(oldRec.Qty);
+          await rpcAdjustStock(oldRec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
+        }
+        const delta = record.Jenis === 'Penambahan' ? Number(record.Qty) : -Number(record.Qty);
+        await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Revisi Stock (' + record.Jenis + ')', record.NoRevisi, record.Alasan);
+      } else if (sheetName === 'PurchaseOrder') {
+        if (record.Status === 'Diterima' && (!oldRec || oldRec.Status !== 'Diterima')) {
+          await rpcAdjustStock(record.ProdukID, Number(record.QtyOrder), record.Tanggal, 'Penerimaan PO', record.NoPO, 'Supplier: ' + record.Supplier);
+        }
+      }
+
+      const freshDB = await this.getAllData();
+      return { success: true, id: record.ID, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal menyimpan ke Supabase.' };
+    }
+  },
+
+  async deleteRecord(sheetName, id, userName) {
+    try {
+      const sb = getSB();
+      const cfg = TABLE_MAP[sheetName];
+      const tglNow = new Date().toISOString().split('T')[0];
+
+      const { data: oldRow } = await sb.from(cfg.table).select('*').eq('id', id).maybeSingle();
+      if (!oldRow) return { success: false, message: 'Data tidak ditemukan.' };
+      const rec = rowFromDb(sheetName, oldRow);
+
+      if (sheetName === 'Produk') {
+        await sb.from('log_produk').insert({
+          id: 'LPR-' + Date.now(), tanggal: tglNow, produk_id: rec.ID, produk_nama: rec.Nama,
+          aksi: 'HAPUS', user_nama: userName || 'System', keterangan: 'Produk dihapus dari master'
+        });
+      } else if (sheetName === 'Penjualan') {
+        let items = [];
+        try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        for (const it of items) {
+          if (it.isBundling && Array.isArray(it.bundleItems)) {
+            for (const comp of it.bundleItems) {
+              await rpcAdjustStock(comp.produkId, Number(comp.qty) * Number(it.qty), tglNow, 'Hapus Penjualan', rec.NoFaktur, 'Faktur bundling dihapus');
+            }
+          } else {
+            await rpcAdjustStock(it.produkId, Number(it.qty), tglNow, 'Hapus Penjualan', rec.NoFaktur, 'Faktur dihapus');
+          }
+        }
+      } else if (sheetName === 'ReturPenjualan') {
+        await rpcAdjustStock(rec.ProdukID, -Number(rec.Qty), tglNow, 'Hapus Retur Jual', rec.NoRetur, 'Retur dihapus');
+      } else if (sheetName === 'Pembelian') {
+        await rpcAdjustStock(rec.ProdukID, -Number(rec.Qty), tglNow, 'Hapus Pembelian', rec.NoPembelian, 'Pembelian dihapus');
+      } else if (sheetName === 'ReturPembelian') {
+        await rpcAdjustStock(rec.ProdukID, Number(rec.Qty), tglNow, 'Hapus Retur Beli', rec.NoReturBeli, 'Retur beli dihapus');
+      } else if (sheetName === 'RevisiStock') {
+        const revDelta = rec.Jenis === 'Penambahan' ? -Number(rec.Qty) : Number(rec.Qty);
+        await rpcAdjustStock(rec.ProdukID, revDelta, tglNow, 'Hapus Revisi Stok', rec.NoRevisi, 'Revisi dihapus');
+      }
+
+      const { error } = await sb.from(cfg.table).delete().eq('id', id);
+      if (error) throw error;
+
+      const freshDB = await this.getAllData();
+      return { success: true, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal menghapus data.' };
+    }
+  },
+
+  async resetStockBulk(items, tanggal, alasan, userName) {
+    try {
+      const sb = getSB();
+      const batchNo = 'RST-' + Date.now().toString().slice(-6);
+      const tgl = tanggal || new Date().toISOString().split('T')[0];
+      const ket = '[RESET STOCK] ' + (alasan || 'Reset stok menjadi 0');
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const stokLama = Number(it.stok) || 0;
+        if (stokLama === 0) continue;
+        const delta = -stokLama;
+        const opId = 'RST-' + Date.now() + '-' + i;
+
+        await sb.from('stock_opname').insert({
+          id: opId,
+          no_opname: batchNo,
+          tanggal: tgl,
+          produk_id: it.id,
+          produk_nama: it.nama,
+          stok_sistem: stokLama,
+          stok_fisik: 0,
+          selisih: delta,
+          keterangan: ket,
+          user_nama: userName || 'System'
+        });
+        await rpcAdjustStock(it.id, delta, tgl, 'Reset Stock', batchNo, ket);
+      }
+
+      const freshDB = await this.getAllData();
+      return { success: true, batchNo, count: items.length, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal melakukan reset stok.' };
+    }
+  }
+};
