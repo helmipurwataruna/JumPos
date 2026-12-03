@@ -200,7 +200,6 @@ const API = {
         record.ID = sheetName.slice(0, 3).toUpperCase() + '-' + Date.now();
       }
 
-      // Validasi khusus Users: cegah username kembar & pertahankan password lama jika dikosongkan saat edit
       if (sheetName === 'Users') {
         const { data: allUsers } = await sb.from('users').select('id, username');
         const uname = String(record.Username || '').trim().toLowerCase();
@@ -301,13 +300,14 @@ const API = {
         }
         for (const it of parseItems(record)) {
           await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Retur Pembelian', record.NoReturBeli, record.Alasan);
+        }
       } else if (sheetName === 'StockOpname') {
         const delta = oldRec ? (Number(record.Selisih) - Number(oldRec.Selisih)) : Number(record.Selisih);
         await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Stock Opname', record.NoOpname, record.Keterangan);
       } else if (sheetName === 'RevisiStock') {
         if (oldRec) {
           const oldDelta = oldRec.Jenis === 'Penambahan' ? -Number(oldRec.Qty) : Number(oldRec.Qty);
-          await rpcAdjustStock(oldRec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
+          await rpcAdjustStock(rec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
         }
         const delta = record.Jenis === 'Penambahan' ? Number(record.Qty) : -Number(record.Qty);
         await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Revisi Stock (' + record.Jenis + ')', record.NoRevisi, record.Alasan);
