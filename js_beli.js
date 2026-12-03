@@ -1,143 +1,525 @@
 /* ============================================================================
-   JS_BELI.JS - INPUT PEMBELIAN & RETUR PEMBELIAN
+   JS_BELI.JS - INPUT PEMBELIAN MULTI-ITEM (>20 BARANG, PPN, DISKON FAKTUR)
+   & RETUR PEMBELIAN DARI RIWAYAT PEMBELIAN
    ============================================================================ */
-function onSelectProdPB(p) {
-  const hrg = document.getElementById('pb_HargaBeli');
-  const sup = document.getElementById('pb_Supplier');
-  if (hrg && p) hrg.value = p.HPP || 0;
-  const lastSup = p ? getLastSupplierForProduct(p.ID) : '';
-  if (sup && lastSup) sup.value = lastSup;
-}
+let PB_ITEMS = [];
+let EDIT_PB_ID = null;
+let RB_ITEMS = [];
 
+/* ============================================================================
+   1. INPUT PEMBELIAN (MULTI-ITEM >20 BARANG, TERMASUK / TIDAK TERMASUK PPN)
+   ============================================================================ */
 function renderPembelian() {
   const list = DB.Pembelian || [];
   const supOpts = (DB.Supplier || []).map(s => `<option value="${s.Nama}">${s.Nama}</option>`).join('');
-  const prodOpts = (DB.Produk || []).map(p => `<option value="${p.ID}">[${p.Kode}${p.SKU ? ' | ' + p.SKU : ''}] ${p.Nama}</option>`).join('');
+
   document.getElementById('mainContent').innerHTML = `
-    ${renderSubTabBar('Daftar Pembelian', list.length)}
-    <div id="tabPanel_form" class="acc-panel" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
-      <div class="card">
-        <div class="card-header"><div class="card-title">Input Pembelian Barang</div></div>
-        <form id="frmPB" onsubmit="savePB(event)">
-          <input type="hidden" id="pb_ID">
+    ${renderSubTabBar('Daftar Pembelian', list.length, EDIT_PB_ID ? 'Edit Pembelian' : 'Input Pembelian')}
+    <div id="tabPanel_form" class="acc-panel trx-screen" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
+      <div class="trx-layout">
+        <!-- KIRI: IDENTITAS FAKTUR & TABEL BARANG (>20 ITEM) -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">${EDIT_PB_ID ? 'Edit Faktur Pembelian' : 'Input Faktur Pembelian'}</div>
+            <span class="badge badge-blue"><i class="fa-solid fa-layer-group"></i> Support &gt;20 Item Barang</span>
+          </div>
+
+          <div class="trx-top-meta">
+            <div class="form-grid-12">
+              <div class="form-group col-3">
+                <label>No Pembelian *</label>
+                <input id="pb_NoPembelian" class="form-control" value="PB-${Date.now().toString().slice(-5)}" required>
+              </div>
+              <div class="form-group col-3">
+                <label>Tanggal Input</label>
+                <input type="date" id="pb_Tanggal" class="form-control" value="${today()}">
+              </div>
+              <div class="form-group col-3">
+                <label>Tanggal Faktur *</label>
+                <input type="date" id="pb_TanggalFaktur" class="form-control" value="${today()}">
+              </div>
+              <div class="form-group col-3">
+                <label>Petugas</label>
+                <input id="pb_Petugas" class="form-control" value="${USER ? USER.Nama : '-'}" readonly>
+              </div>
+              <div class="form-group col-6">
+                <label>Supplier *</label>
+                <select id="pb_Supplier" class="form-control">
+                  <option value="">-- Pilih Supplier --</option>
+                  ${supOpts}
+                </select>
+              </div>
+              <div class="form-group col-6">
+                <label>Status Harga Beli & PPN *</label>
+                <select id="pb_TermasukPPN" class="form-control" onchange="recalcPembelianSummary()">
+                  <option value="Ya">Harga Sudah Termasuk PPN (Inklusif)</option>
+                  <option value="Tidak">Harga Belum Termasuk PPN (+PPN 11%)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <!-- STRIP SCAN / TAMBAH BARANG KE TABEL PEMBELIAN -->
+          <div style="display:grid; grid-template-columns: 1.8fr 80px 130px auto; gap:6px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:6px 8px; margin-bottom:6px; align-items:center;">
+            <input id="pb_scan" list="globalProdDatalist" class="form-control scan-input" style="height:30px; font-size:12.5px;"
+              placeholder="Scan Barcode / Ketik Kode / Nama Barang (Enter)..."
+              autocomplete="off"
+              onkeydown="handlePBScanKey(event)"
+              onchange="handlePBScanChange()">
+            <input type="number" id="pb_qty" class="form-control" value="1" min="1" style="height:30px; text-align:center; font-weight:700;"
+              placeholder="Qty"
+              onkeydown="if(event.key==='Enter'){ event.preventDefault(); document.getElementById('pb_harga').focus(); document.getElementById('pb_harga').select(); }">
+            <input type="number" id="pb_harga" class="form-control" value="0" min="0" style="height:30px; font-weight:700;"
+              placeholder="Harga Beli"
+              onkeydown="if(event.key==='Enter'){ event.preventDefault(); addPBItemFromStrip(); }">
+            <button type="button" class="btn btn-primary btn-sm" onclick="addPBItemFromStrip()"><i class="fa-solid fa-plus"></i> Tambah</button>
+          </div>
+
+          <!-- TABEL DAFTAR ITEM PEMBELIAN (SCROLLABLE UNTUK >20 BARANG) -->
+          <div class="trx-items-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th style="width:36px;">No</th>
+                  <th>Kode / Nama Produk</th>
+                  <th style="width:80px; text-align:center;">Qty</th>
+                  <th style="width:125px;">Harga Beli</th>
+                  <th style="width:125px;">Subtotal</th>
+                  <th style="width:36px;"></th>
+                </tr>
+              </thead>
+              <tbody id="pbItemsBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- KANAN: RINGKASAN FAKTUR, DISKON, PPN & SIMPAN -->
+        <div class="card trx-side">
+          <div class="total-box">
+            <div style="display:flex; justify-content:space-between; font-size:11px; opacity:0.85;">
+              <span>TOTAL FAKTUR PEMBELIAN</span>
+              <span id="pb_ItemCountBadge">0 Item</span>
+            </div>
+            <div class="big" id="pbGrandTotal">Rp 0</div>
+          </div>
+
           <div class="table-wrap">
             <table class="form-table">
-              <thead><tr><th>No Pembelian</th><th>Tanggal</th><th>Supplier</th><th>Scan Barcode</th><th>Produk</th><th>Qty Beli</th><th>Harga Beli</th><th>Keterangan</th><th>Aksi</th></tr></thead>
               <tbody>
                 <tr>
-                  <td><input id="pb_NoPembelian" class="form-control" value="PB-${Date.now().toString().slice(-4)}" required></td>
-                  <td><input type="date" id="pb_Tanggal" class="form-control" value="${today()}" required></td>
-                  <td class="td-wide"><select id="pb_Supplier" class="form-control">${supOpts}</select></td>
-                  ${renderFormProductCells('pb', prodOpts, 'pb_Qty', 'onSelectProdPB')}
-                  <td class="td-narrow"><input type="number" id="pb_Qty" class="form-control" value="1" required></td>
-                  <td><input type="number" id="pb_HargaBeli" class="form-control" value="0" required></td>
-                  <td class="td-wide"><input id="pb_Keterangan" class="form-control" placeholder="Catatan"></td>
-                  <td>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-save"></i> Simpan</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('frmPB').reset(); document.getElementById('pb_ID').value=''; switchSubTab('form', false);">Reset</button>
-                  </td>
+                  <td class="td-label">Jumlah Faktur</td>
+                  <td><input id="pb_JumlahFaktur" class="form-control" value="Rp 0" readonly></td>
+                </tr>
+                <tr>
+                  <td class="td-label">Diskon Faktur (Rp)</td>
+                  <td><input type="number" id="pb_DiskonFaktur" class="form-control" value="0" min="0" oninput="recalcPembelianSummary()"></td>
+                </tr>
+                <tr>
+                  <td class="td-label" id="pb_PPNLabel">PPN (11%)</td>
+                  <td><input id="pb_PPNNominal" class="form-control" value="Rp 0" readonly></td>
+                </tr>
+                <tr>
+                  <td class="td-label">Total Akhir</td>
+                  <td><input id="pb_TotalAkhir" class="form-control" value="Rp 0" style="font-weight:700; color:var(--primary-dark);" readonly></td>
+                </tr>
+                <tr>
+                  <td class="td-label">Keterangan</td>
+                  <td><input id="pb_Keterangan" class="form-control" placeholder="No SJ / Jatuh tempo / catatan..."></td>
                 </tr>
               </tbody>
             </table>
           </div>
-        </form>
+
+          <div class="form-actions">
+            <button type="button" class="btn btn-success" style="flex:1; justify-content:center;" onclick="savePembelian()">
+              <i class="fa-solid fa-save"></i> Simpan Pembelian
+            </button>
+            <button type="button" class="btn btn-outline" onclick="resetPembelian()">Batal</button>
+          </div>
+        </div>
       </div>
     </div>
+
     <div id="tabPanel_list" class="acc-panel" style="display:${SUB_TAB === 'list' ? 'block' : 'none'};">
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Data Pembelian</div>
-          <button class="btn btn-primary btn-sm" onclick="document.getElementById('frmPB').reset(); document.getElementById('pb_ID').value=''; switchSubTab('form', false);"><i class="fa-solid fa-plus"></i> Data Baru</button>
+          <div class="card-title">Data Riwayat Pembelian</div>
+          <button class="btn btn-primary btn-sm" onclick="resetPembelian()"><i class="fa-solid fa-plus"></i> Input Pembelian Baru</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No</th><th>Tanggal</th><th>Supplier</th><th>Produk</th><th>Qty</th><th>Harga Beli</th><th>Total</th><th>Aksi</th></tr></thead>
+            <thead>
+              <tr>
+                <th>No Pembelian</th>
+                <th>Tgl Input</th>
+                <th>Tgl Faktur</th>
+                <th>Supplier</th>
+                <th>Daftar Barang</th>
+                <th>Total Qty</th>
+                <th>PPN</th>
+                <th>Total Faktur</th>
+                <th>Petugas</th>
+                <th>Aksi</th>
+              </tr>
+            </thead>
             <tbody>
-              ${list.map(r => `<tr>
-                <td>${r.NoPembelian}</td><td>${r.Tanggal}</td><td>${r.Supplier}</td><td>${r.ProdukNama}</td><td>${r.Qty}</td><td>${rp(r.HargaBeli)}</td><td><b>${rp(r.Total)}</b></td>
+              ${list.slice().reverse().map(r => `<tr>
+                <td><b>${r.NoPembelian}</b></td>
+                <td>${r.Tanggal || '-'}</td>
+                <td>${r.TanggalFaktur || r.Tanggal || '-'}</td>
+                <td>${r.Supplier || '-'}</td>
+                <td>${r.ProdukNama || '-'}</td>
+                <td>${r.Qty || 0}</td>
+                <td><span class="badge ${r.TermasukPPN === 'Tidak' ? 'badge-amber' : 'badge-blue'}">${r.TermasukPPN === 'Tidak' ? '+PPN ' + rp(r.PPNNominal) : 'Inklusif'}</span></td>
+                <td><b>${rp(r.Total)}</b></td>
+                <td>${r.Petugas || '-'}</td>
                 <td>
-                  <button class="btn btn-warning btn-sm" onclick="editSimple('Pembelian','pb_','${r.ID}')"><i class="fa-solid fa-pen"></i></button>
+                  <button class="btn btn-warning btn-sm" onclick="editPembelian('${r.ID}')"><i class="fa-solid fa-pen"></i></button>
                   <button class="btn btn-danger btn-sm" onclick="confirmDelete('Pembelian','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
                 </td>
-              </tr>`).join('')}
+              </tr>`).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted);">Belum ada data pembelian.</td></tr>'}
             </tbody>
           </table>
         </div>
       </div>
     </div>
   `;
+  renderPBItemsTable();
+  if (SUB_TAB === 'form') setTimeout(() => document.getElementById('pb_scan')?.focus(), 60);
 }
 
-function savePB(e) {
+let SELECTED_PB_PROD = null;
+
+function handlePBScanKey(e) {
+  if (e.key !== 'Enter') return;
   e.preventDefault();
-  const pid = document.getElementById('pb_ProdukID').value;
-  const p = DB.Produk.find(x => x.ID === pid);
-  const qty = Number(document.getElementById('pb_Qty').value), hrg = Number(document.getElementById('pb_HargaBeli').value);
+  const raw = (document.getElementById('pb_scan')?.value || '').trim();
+  if (!raw) return;
+  const p = findProductByCodeOrBarcode(raw);
+  if (!p) {
+    SELECTED_PB_PROD = null;
+    toast(`Produk "${raw}" tidak ditemukan!`);
+    document.getElementById('pb_scan')?.select();
+    return;
+  }
+  SELECTED_PB_PROD = p;
+  document.getElementById('pb_scan').value = `${p.Kode} - ${p.Nama}`;
+  const defHarga = Math.round(Number(p.HargaBeliSesudahPPN || p.HargaBeliSebelumPPN || p.HPP) || 0);
+  const hrgEl = document.getElementById('pb_harga');
+  if (hrgEl) hrgEl.value = defHarga;
+  const qtyEl = document.getElementById('pb_qty');
+  if (qtyEl) { qtyEl.value = 1; qtyEl.focus(); qtyEl.select(); }
+}
+
+function handlePBScanChange() {
+  const raw = (document.getElementById('pb_scan')?.value || '').trim();
+  if (!raw) return;
+  const codeOnly = raw.includes(' - ') ? raw.split(' - ')[0].trim() : raw;
+  const p = findProductByCodeOrBarcode(codeOnly) || findProductByCodeOrBarcode(raw);
+  if (p) {
+    SELECTED_PB_PROD = p;
+    const defHarga = Math.round(Number(p.HargaBeliSesudahPPN || p.HargaBeliSebelumPPN || p.HPP) || 0);
+    const hrgEl = document.getElementById('pb_harga');
+    if (hrgEl && Number(hrgEl.value) === 0) hrgEl.value = defHarga;
+  }
+}
+
+function addPBItemFromStrip() {
+  const scanEl = document.getElementById('pb_scan');
+  let p = SELECTED_PB_PROD;
+  if (!p && scanEl && scanEl.value.trim()) {
+    const raw = scanEl.value.trim();
+    const codeOnly = raw.includes(' - ') ? raw.split(' - ')[0].trim() : raw;
+    p = findProductByCodeOrBarcode(codeOnly) || findProductByCodeOrBarcode(raw);
+  }
+  if (!p) {
+    toast('Pilih atau scan produk terlebih dahulu!');
+    scanEl?.focus();
+    return;
+  }
+
+  const qty = Math.max(1, Number(document.getElementById('pb_qty')?.value) || 1);
+  const harga = Math.max(0, Math.round(Number(document.getElementById('pb_harga')?.value) || 0));
+
+  const exist = PB_ITEMS.find(x => x.produkId === p.ID && x.harga === harga);
+  if (exist) {
+    exist.qty += qty;
+    exist.subtotal = Math.round(exist.qty * exist.harga);
+  } else {
+    PB_ITEMS.push({
+      produkId: p.ID,
+      kode: p.Kode,
+      sku: p.SKU || '',
+      nama: p.Nama,
+      qty: qty,
+      harga: harga,
+      subtotal: Math.round(qty * harga)
+    });
+  }
+
+  SELECTED_PB_PROD = null;
+  if (scanEl) { scanEl.value = ''; scanEl.focus(); }
+  if (document.getElementById('pb_qty')) document.getElementById('pb_qty').value = 1;
+  if (document.getElementById('pb_harga')) document.getElementById('pb_harga').value = 0;
+  renderPBItemsTable();
+}
+
+function updatePBItemRow(idx, field, val) {
+  const it = PB_ITEMS[idx];
+  if (!it) return;
+  if (field === 'qty') {
+    it.qty = Math.max(1, Number(val) || 1);
+  } else if (field === 'harga') {
+    it.harga = Math.max(0, Math.round(Number(val) || 0));
+  }
+  it.subtotal = Math.round(it.qty * it.harga);
+  renderPBItemsTable();
+}
+
+function removePBItemRow(idx) {
+  PB_ITEMS.splice(idx, 1);
+  renderPBItemsTable();
+}
+
+function renderPBItemsTable() {
+  const tbody = document.getElementById('pbItemsBody');
+  if (!tbody) return;
+  tbody.innerHTML = PB_ITEMS.length ? PB_ITEMS.map((it, idx) => `
+    <tr>
+      <td style="text-align:center; color:var(--muted);">${idx + 1}</td>
+      <td><b>${it.nama}</b><br><small style="color:var(--muted);">${it.kode}${it.sku ? ' | ' + it.sku : ''}</small></td>
+      <td><input type="number" min="1" value="${it.qty}" class="trx-cell-input" style="text-align:center;" onchange="updatePBItemRow(${idx}, 'qty', this.value)"></td>
+      <td><input type="number" min="0" value="${it.harga}" class="trx-cell-input" onchange="updatePBItemRow(${idx}, 'harga', this.value)"></td>
+      <td><b>${rp(it.subtotal)}</b></td>
+      <td><button type="button" class="btn btn-danger btn-sm" style="padding:2px 6px;" onclick="removePBItemRow(${idx})"><i class="fa-solid fa-xmark"></i></button></td>
+    </tr>
+  `).join('') : '<tr><td colspan="6" style="text-align:center; color:#94a3b8; padding:22px;">Belum ada barang di faktur pembelian. Scan atau ketik barang di atas (mendukung &gt;20 item).</td></tr>';
+
+  recalcPembelianSummary();
+}
+
+function recalcPembelianSummary() {
+  const jumlahFaktur = Math.round(PB_ITEMS.reduce((s, it) => s + Number(it.subtotal), 0));
+  const diskonFaktur = Math.max(0, Math.round(Number(document.getElementById('pb_DiskonFaktur')?.value) || 0));
+  const dppSetelahDiskon = Math.max(0, jumlahFaktur - diskonFaktur);
+  const termasukPPN = document.getElementById('pb_TermasukPPN')?.value || 'Ya';
+
+  let ppnNominal = 0;
+  let totalAkhir = dppSetelahDiskon;
+
+  if (termasukPPN === 'Tidak') {
+    ppnNominal = Math.round(dppSetelahDiskon * 0.11);
+    totalAkhir = Math.round(dppSetelahDiskon + ppnNominal);
+    if (document.getElementById('pb_PPNLabel')) document.getElementById('pb_PPNLabel').innerText = 'PPN (+11%)';
+  } else {
+    // Harga sudah termasuk PPN (inklusif)
+    const dppMurni = Math.round(dppSetelahDiskon / 1.11);
+    ppnNominal = Math.max(0, dppSetelahDiskon - dppMurni);
+    totalAkhir = dppSetelahDiskon;
+    if (document.getElementById('pb_PPNLabel')) document.getElementById('pb_PPNLabel').innerText = 'PPN (Inklusif)';
+  }
+
+  const totQty = PB_ITEMS.reduce((s, it) => s + Number(it.qty), 0);
+  if (document.getElementById('pb_ItemCountBadge')) document.getElementById('pb_ItemCountBadge').innerText = `${PB_ITEMS.length} Item (${totQty} Qty)`;
+  if (document.getElementById('pbGrandTotal')) document.getElementById('pbGrandTotal').innerText = rp(totalAkhir);
+  if (document.getElementById('pb_JumlahFaktur')) document.getElementById('pb_JumlahFaktur').value = rp(jumlahFaktur);
+  if (document.getElementById('pb_PPNNominal')) document.getElementById('pb_PPNNominal').value = rp(ppnNominal);
+  if (document.getElementById('pb_TotalAkhir')) document.getElementById('pb_TotalAkhir').value = rp(totalAkhir);
+
+  return { jumlahFaktur, diskonFaktur, termasukPPN, ppnNominal, totalAkhir, totQty };
+}
+
+function resetPembelian() {
+  PB_ITEMS = [];
+  EDIT_PB_ID = null;
+  SELECTED_PB_PROD = null;
+  SUB_TAB = 'form';
+  renderPembelian();
+}
+
+function editPembelian(id) {
+  const r = (DB.Pembelian || []).find(x => x.ID === id);
+  if (!r) return;
+  EDIT_PB_ID = r.ID;
+  SUB_TAB = 'form';
+  let items = [];
+  try { items = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+  if (!items.length && r.ProdukID) {
+    items = [{
+      produkId: r.ProdukID,
+      kode: '',
+      sku: '',
+      nama: r.ProdukNama,
+      qty: Number(r.Qty) || 1,
+      harga: Math.round(Number(r.HargaBeli) || 0),
+      subtotal: Math.round((Number(r.Qty) || 1) * (Number(r.HargaBeli) || 0))
+    }];
+  }
+  PB_ITEMS = items;
+  renderPembelian();
+
+  document.getElementById('pb_NoPembelian').value = r.NoPembelian || '';
+  document.getElementById('pb_Tanggal').value = r.Tanggal || today();
+  document.getElementById('pb_TanggalFaktur').value = r.TanggalFaktur || r.Tanggal || today();
+  document.getElementById('pb_Supplier').value = r.Supplier || '';
+  document.getElementById('pb_TermasukPPN').value = r.TermasukPPN || 'Ya';
+  document.getElementById('pb_DiskonFaktur').value = Math.round(Number(r.DiskonFaktur) || 0);
+  document.getElementById('pb_Keterangan').value = r.Keterangan || '';
+  recalcPembelianSummary();
+}
+
+function savePembelian() {
+  const noPb = (document.getElementById('pb_NoPembelian')?.value || '').trim();
+  const supplier = (document.getElementById('pb_Supplier')?.value || '').trim();
+  if (!noPb) return showAlertModal('No Pembelian wajib diisi!');
+  if (!supplier) return showAlertModal('Supplier wajib dipilih!');
+  if (PB_ITEMS.length === 0) return showAlertModal('Daftar barang pembelian masih kosong!');
+
+  const s = recalcPembelianSummary();
+  const ringkasanNama = PB_ITEMS.length === 1
+    ? PB_ITEMS[0].nama
+    : `${PB_ITEMS[0].nama} (+${PB_ITEMS.length - 1} item lainnya)`;
+
   submitCRUD('Pembelian', {
-    ID: document.getElementById('pb_ID').value, NoPembelian: document.getElementById('pb_NoPembelian').value,
-    Tanggal: document.getElementById('pb_Tanggal').value, Supplier: document.getElementById('pb_Supplier').value,
-    ProdukID: pid, ProdukNama: p ? p.Nama : '', Qty: qty, HargaBeli: hrg, Total: qty * hrg,
-    Keterangan: document.getElementById('pb_Keterangan').value
+    ID: EDIT_PB_ID || '',
+    NoPembelian: noPb,
+    Tanggal: document.getElementById('pb_Tanggal')?.value || today(),
+    TanggalFaktur: document.getElementById('pb_TanggalFaktur')?.value || today(),
+    Supplier: supplier,
+    Petugas: USER ? USER.Nama : '-',
+    TermasukPPN: s.termasukPPN,
+    ProdukID: PB_ITEMS[0].produkId,
+    ProdukNama: ringkasanNama,
+    Qty: s.totQty,
+    HargaBeli: PB_ITEMS[0].harga,
+    JumlahFaktur: s.jumlahFaktur,
+    DiskonFaktur: s.diskonFaktur,
+    PPNNominal: s.ppnNominal,
+    Total: s.totalAkhir,
+    Keterangan: document.getElementById('pb_Keterangan')?.value || '',
+    ItemsJSON: JSON.stringify(PB_ITEMS)
+  }, () => {
+    PB_ITEMS = [];
+    EDIT_PB_ID = null;
+    SUB_TAB = 'list';
+    navigate('pembelian', true);
   });
 }
 
-function onSelectProdRB(p) {
-  const hrg = document.getElementById('rb_HargaBeli');
-  const sup = document.getElementById('rb_Supplier');
-  if (hrg && p) hrg.value = p.HPP || 0;
-  const lastSup = p ? getLastSupplierForProduct(p.ID) : '';
-  if (sup && lastSup) sup.value = lastSup;
-}
-
+/* ============================================================================
+   2. RETUR PEMBELIAN (WAJIB AMBIL DARI RIWAYAT PEMBELIAN & MULTI-ITEM >20)
+   ============================================================================ */
 function renderReturBeli() {
   const list = DB.ReturPembelian || [];
-  const supOpts = (DB.Supplier || []).map(s => `<option value="${s.Nama}">${s.Nama}</option>`).join('');
-  const prodOpts = (DB.Produk || []).map(p => `<option value="${p.ID}">[${p.Kode}${p.SKU ? ' | ' + p.SKU : ''}] ${p.Nama}</option>`).join('');
+  const pbList = (DB.Pembelian || []).slice().reverse();
+
+  let pbDl = document.getElementById('rbPembelianDatalist');
+  if (!pbDl) {
+    pbDl = document.createElement('datalist');
+    pbDl.id = 'rbPembelianDatalist';
+    document.body.appendChild(pbDl);
+  }
+  pbDl.innerHTML = pbList.map(pb => `<option value="${pb.NoPembelian}">${pb.NoPembelian} | ${pb.TanggalFaktur || pb.Tanggal} | ${pb.Supplier} (${rp(pb.Total)})</option>`).join('');
+
   document.getElementById('mainContent').innerHTML = `
-    ${renderSubTabBar('Daftar Retur Pembelian', list.length)}
-    <div id="tabPanel_form" class="acc-panel" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
-      <div class="card">
-        <div class="card-header"><div class="card-title">Input Retur Pembelian</div></div>
-        <form id="frmRB" onsubmit="saveRB(event)">
-          <input type="hidden" id="rb_ID">
-          <div class="table-wrap">
-            <table class="form-table">
-              <thead><tr><th>No Retur Beli</th><th>Tanggal</th><th>No Pembelian</th><th>Supplier</th><th>Scan Barcode</th><th>Produk</th><th>Qty</th><th>Harga Beli</th><th>Alasan</th><th>Aksi</th></tr></thead>
-              <tbody>
+    ${renderSubTabBar('Daftar Retur Pembelian', list.length, 'Input Retur Beli')}
+    <div id="tabPanel_form" class="acc-panel trx-screen" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
+      <div class="trx-layout">
+        <!-- KIRI: PILIH NO PEMBELIAN RIWAYAT & DAFTAR BARANG DIRETUR -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">Input Retur Pembelian (Dari Riwayat Pembelian)</div>
+            <button type="button" class="btn btn-outline btn-sm" onclick="returSemuaItemBeli()">Isi Retur Semua Qty</button>
+          </div>
+
+          <div class="trx-top-meta">
+            <div class="form-grid-12">
+              <div class="form-group col-3">
+                <label>No Retur Beli</label>
+                <input id="rb_NoReturBeli" class="form-control" value="RB-${Date.now().toString().slice(-4)}" readonly>
+              </div>
+              <div class="form-group col-3">
+                <label>Tanggal Retur</label>
+                <input type="date" id="rb_Tanggal" class="form-control" value="${today()}" readonly>
+              </div>
+              <div class="form-group col-6">
+                <label>Pilih / Cari No Pembelian *</label>
+                <div style="display:flex; gap:5px;">
+                  <input id="rb_NoPembelian" list="rbPembelianDatalist" class="form-control scan-input"
+                    placeholder="Ketik / Pilih No Pembelian (cth: PB-12345)..."
+                    onkeydown="if(event.key==='Enter'){ event.preventDefault(); loadPembelianForRetur(); }"
+                    onchange="loadPembelianForRetur()">
+                  <button type="button" class="btn btn-primary btn-sm" onclick="loadPembelianForRetur()"><i class="fa-solid fa-magnifying-glass"></i> Ambil</button>
+                </div>
+              </div>
+              <div class="form-group col-4">
+                <label>Supplier (Otomatis dr Faktur)</label>
+                <input id="rb_Supplier" class="form-control" readonly placeholder="-">
+              </div>
+              <div class="form-group col-8">
+                <label>Alasan Retur ke Supplier *</label>
+                <input id="rb_Alasan" class="form-control" placeholder="cth: Barang rusak saat pengiriman / expired / salah kirim">
+              </div>
+            </div>
+          </div>
+
+          <div class="trx-items-wrap">
+            <table>
+              <thead>
                 <tr>
-                  <td><input id="rb_NoReturBeli" class="form-control" value="RB-${Date.now().toString().slice(-4)}" required></td>
-                  <td><input type="date" id="rb_Tanggal" class="form-control" value="${today()}" required></td>
-                  <td><input id="rb_NoPembelian" class="form-control" placeholder="PB-..." required></td>
-                  <td class="td-wide"><select id="rb_Supplier" class="form-control">${supOpts}</select></td>
-                  ${renderFormProductCells('rb', prodOpts, 'rb_Qty', 'onSelectProdRB')}
-                  <td class="td-narrow"><input type="number" id="rb_Qty" class="form-control" value="1" required></td>
-                  <td><input type="number" id="rb_HargaBeli" class="form-control" value="0" required></td>
-                  <td class="td-wide"><input id="rb_Alasan" class="form-control" placeholder="Alasan retur"></td>
-                  <td>
-                    <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-save"></i> Simpan</button>
-                    <button type="button" class="btn btn-outline btn-sm" onclick="document.getElementById('frmRB').reset(); document.getElementById('rb_ID').value=''; switchSubTab('form', false);">Reset</button>
-                  </td>
+                  <th>Produk</th>
+                  <th style="width:75px; text-align:center;">Qty Beli</th>
+                  <th style="width:90px; text-align:center;">Qty Retur</th>
+                  <th>Harga Beli</th>
+                  <th>Subtotal Retur</th>
                 </tr>
+              </thead>
+              <tbody id="rbItemsBody">
+                <tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:22px;">Pilih No Pembelian di atas untuk memuat daftar barang yang dibeli dari supplier.</td></tr>
               </tbody>
             </table>
           </div>
-        </form>
+        </div>
+
+        <!-- KANAN: RINGKASAN RETUR PEMBELIAN -->
+        <div class="card trx-side">
+          <div class="total-box">
+            <div style="font-size:11px; opacity:0.85;">TOTAL NILAI RETUR PEMBELIAN</div>
+            <div class="big" id="rbGrandTotal">Rp 0</div>
+          </div>
+          <div class="table-wrap">
+            <table class="form-table">
+              <tbody>
+                <tr><td class="td-label">Petugas</td><td><input class="form-control" value="${USER ? USER.Nama : '-'}" readonly></td></tr>
+                <tr><td class="td-label">Total Item Diretur</td><td><input id="rb_TotalItem" class="form-control" value="0 item (0 qty)" readonly></td></tr>
+                <tr><td class="td-label">Status Stok</td><td><input class="form-control" value="Otomatis Berkurang (-)" readonly></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn btn-primary" style="flex:1; justify-content:center;" onclick="saveRB()">
+              <i class="fa-solid fa-save"></i> Simpan Retur Pembelian
+            </button>
+            <button type="button" class="btn btn-outline" onclick="resetReturBeli()">Reset</button>
+          </div>
+        </div>
       </div>
     </div>
+
     <div id="tabPanel_list" class="acc-panel" style="display:${SUB_TAB === 'list' ? 'block' : 'none'};">
       <div class="card">
         <div class="card-header">
           <div class="card-title">Data Retur Pembelian</div>
-          <button class="btn btn-primary btn-sm" onclick="document.getElementById('frmRB').reset(); document.getElementById('rb_ID').value=''; switchSubTab('form', false);"><i class="fa-solid fa-plus"></i> Data Baru</button>
+          <button class="btn btn-primary btn-sm" onclick="resetReturBeli()"><i class="fa-solid fa-plus"></i> Data Baru</button>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Retur</th><th>Tanggal</th><th>Supplier</th><th>Produk</th><th>Qty</th><th>Total</th><th>Alasan</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Retur</th><th>Tanggal</th><th>No Pembelian</th><th>Supplier</th><th>Produk Diretur</th><th>Total Qty</th><th>Total Retur</th><th>Alasan</th><th>Aksi</th></tr></thead>
             <tbody>
-              ${list.map(r => `<tr>
-                <td>${r.NoReturBeli}</td><td>${r.Tanggal}</td><td>${r.Supplier}</td><td>${r.ProdukNama}</td><td>${r.Qty}</td><td>${rp(r.Total)}</td><td>${r.Alasan}</td>
+              ${list.slice().reverse().map(r => `<tr>
+                <td><b>${r.NoReturBeli}</b></td><td>${r.Tanggal}</td><td>${r.NoPembelian || '-'}</td><td>${r.Supplier}</td>
+                <td>${r.ProdukNama}</td><td>${r.Qty}</td><td><b>${rp(r.Total)}</b></td><td>${r.Alasan || '-'}</td>
                 <td>
-                  <button class="btn btn-warning btn-sm" onclick="editSimple('ReturPembelian','rb_','${r.ID}')"><i class="fa-solid fa-pen"></i></button>
                   <button class="btn btn-danger btn-sm" onclick="confirmDelete('ReturPembelian','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
                 </td>
               </tr>`).join('')}
@@ -147,18 +529,132 @@ function renderReturBeli() {
       </div>
     </div>
   `;
+  renderRBItemsTable();
 }
 
-function saveRB(e) {
-  e.preventDefault();
-  const pid = document.getElementById('rb_ProdukID').value;
-  const p = DB.Produk.find(x => x.ID === pid);
-  const qty = Number(document.getElementById('rb_Qty').value), hrg = Number(document.getElementById('rb_HargaBeli').value);
+function loadPembelianForRetur() {
+  const noPb = (document.getElementById('rb_NoPembelian')?.value || '').trim();
+  if (!noPb) return;
+  const pb = (DB.Pembelian || []).find(x => String(x.NoPembelian).trim().toLowerCase() === noPb.toLowerCase());
+  if (!pb) {
+    RB_ITEMS = [];
+    document.getElementById('rb_Supplier').value = '';
+    renderRBItemsTable();
+    return showAlertModal(`No Pembelian "${noPb}" tidak ditemukan di riwayat pembelian! Retur pembelian wajib diambil dari faktur pembelian yang ada.`, 'Faktur Tidak Ditemukan');
+  }
+
+  document.getElementById('rb_NoPembelian').value = pb.NoPembelian;
+  document.getElementById('rb_Supplier').value = pb.Supplier || '-';
+
+  let pbItems = [];
+  try { pbItems = JSON.parse(pb.ItemsJSON || '[]'); } catch (e) {}
+  if (!pbItems.length && pb.ProdukID) {
+    pbItems = [{
+      produkId: pb.ProdukID,
+      kode: '',
+      nama: pb.ProdukNama,
+      qty: Number(pb.Qty) || 1,
+      harga: Math.round(Number(pb.HargaBeli) || 0)
+    }];
+  }
+
+  RB_ITEMS = pbItems.map(it => ({
+    produkId: it.produkId,
+    kode: it.kode || '',
+    nama: it.nama,
+    qtyBeli: Number(it.qty) || 1,
+    qtyRetur: 0,
+    harga: Math.round(Number(it.harga) || 0)
+  }));
+
+  renderRBItemsTable();
+  toast(`Memuat ${RB_ITEMS.length} item dari Pembelian ${pb.NoPembelian}`);
+}
+
+function returSemuaItemBeli() {
+  if (RB_ITEMS.length === 0) return showAlertModal('Pilih No Pembelian terlebih dahulu!');
+  RB_ITEMS.forEach(it => { it.qtyRetur = it.qtyBeli; });
+  renderRBItemsTable();
+}
+
+function updateRBQty(idx, val) {
+  const it = RB_ITEMS[idx];
+  if (!it) return;
+  it.qtyRetur = Math.max(0, Math.min(it.qtyBeli, Number(val) || 0));
+  renderRBItemsTable();
+}
+
+function renderRBItemsTable() {
+  const tbody = document.getElementById('rbItemsBody');
+  if (!tbody) return;
+  tbody.innerHTML = RB_ITEMS.length ? RB_ITEMS.map((it, idx) => {
+    const sub = Math.round(it.qtyRetur * it.harga);
+    return `
+      <tr style="${it.qtyRetur > 0 ? 'background:#fef2f2;' : ''}">
+        <td><b>${it.nama}</b><br><small style="color:var(--muted);">${it.kode}</small></td>
+        <td style="text-align:center;"><b>${it.qtyBeli}</b></td>
+        <td style="width:90px;"><input type="number" min="0" max="${it.qtyBeli}" value="${it.qtyRetur}" class="trx-cell-input" style="text-align:center; font-weight:700;" onchange="updateRBQty(${idx}, this.value)"></td>
+        <td>${rp(it.harga)}</td>
+        <td><b>${rp(sub)}</b></td>
+      </tr>
+    `;
+  }).join('') : '<tr><td colspan="5" style="text-align:center; color:#94a3b8; padding:22px;">Pilih No Pembelian di atas untuk memuat daftar barang yang dibeli dari supplier.</td></tr>';
+
+  const activeItems = RB_ITEMS.filter(x => x.qtyRetur > 0);
+  const totNilai = Math.round(activeItems.reduce((s, x) => s + (x.qtyRetur * x.harga), 0));
+  const totQty = activeItems.reduce((s, x) => s + x.qtyRetur, 0);
+
+  if (document.getElementById('rbGrandTotal')) document.getElementById('rbGrandTotal').innerText = rp(totNilai);
+  if (document.getElementById('rb_TotalItem')) document.getElementById('rb_TotalItem').value = `${activeItems.length} item (${totQty} qty)`;
+}
+
+function resetReturBeli() {
+  RB_ITEMS = [];
+  SUB_TAB = 'form';
+  renderReturBeli();
+}
+
+function saveRB() {
+  const noPb = (document.getElementById('rb_NoPembelian')?.value || '').trim();
+  const pb = (DB.Pembelian || []).find(x => String(x.NoPembelian).trim().toLowerCase() === noPb.toLowerCase());
+  if (!pb) return showAlertModal('No Pembelian wajib dipilih dari riwayat pembelian yang valid!');
+
+  const activeItems = RB_ITEMS.filter(x => x.qtyRetur > 0).map(x => ({
+    produkId: x.produkId,
+    kode: x.kode,
+    nama: x.nama,
+    qty: x.qtyRetur,
+    harga: x.harga,
+    subtotal: Math.round(x.qtyRetur * x.harga)
+  }));
+  if (activeItems.length === 0) return showAlertModal('Isi minimal 1 barang dengan Qty Retur > 0!');
+
+  const alasan = (document.getElementById('rb_Alasan')?.value || '').trim();
+  if (!alasan) return showAlertModal('Alasan retur pembelian wajib diisi!');
+
+  const totQty = activeItems.reduce((s, x) => s + x.qty, 0);
+  const totNilai = Math.round(activeItems.reduce((s, x) => s + x.subtotal, 0));
+  const ringkasanNama = activeItems.length === 1
+    ? activeItems[0].nama
+    : `${activeItems[0].nama} (+${activeItems.length - 1} item lainnya)`;
+
   submitCRUD('ReturPembelian', {
-    ID: document.getElementById('rb_ID').value, NoReturBeli: document.getElementById('rb_NoReturBeli').value,
-    Tanggal: document.getElementById('rb_Tanggal').value, NoPembelian: document.getElementById('rb_NoPembelian').value,
-    Supplier: document.getElementById('rb_Supplier').value, ProdukID: pid, ProdukNama: p ? p.Nama : '',
-    Qty: qty, HargaBeli: hrg, Total: qty * hrg, Alasan: document.getElementById('rb_Alasan').value
+    ID: '',
+    NoReturBeli: document.getElementById('rb_NoReturBeli').value,
+    Tanggal: today(),
+    NoPembelian: pb.NoPembelian,
+    Supplier: pb.Supplier || '-',
+    Petugas: USER ? USER.Nama : '-',
+    ProdukID: activeItems[0].produkId,
+    ProdukNama: ringkasanNama,
+    Qty: totQty,
+    HargaBeli: activeItems[0].harga,
+    Total: totNilai,
+    Alasan: alasan,
+    ItemsJSON: JSON.stringify(activeItems)
+  }, () => {
+    RB_ITEMS = [];
+    SUB_TAB = 'list';
+    navigate('retur_beli', true);
   });
 }
-
