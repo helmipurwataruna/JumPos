@@ -1,6 +1,6 @@
 /* ============================================================================
    JS_LAPORAN.JS - LAPORAN LENGKAP (SHIFT & METODE BAYAR), SETTING PEMBAYARAN,
-   PRINTER, USER AKSES & GANTI PASSWORD
+   PRINTER, USER AKSES (BERBASIS FITUR) & GANTI PASSWORD
    ============================================================================ */
 
 /* --- 1. LAPORAN KASIR (FILTER TANGGAL, KASIR, SHIFT & METODE BAYAR) --- */
@@ -43,7 +43,7 @@ function renderLapKasir() {
       <div id="lk_summary" style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:12px;"></div>
       <div class="table-wrap">
         <table id="tblLapKasir">
-          <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Kasir</th><th>Customer</th><th>Metode</th><th>Total</th></tr></thead>
+          <thead><tr><th>No Invoice</th><th>Tgl Faktur</th><th>Shift</th><th>Kasir</th><th>Customer</th><th>Metode</th><th>Total</th></tr></thead>
           <tbody id="lk_body"></tbody>
         </table>
       </div>
@@ -59,13 +59,14 @@ function filterLapKasir() {
   const metode = document.getElementById('lk_metode').value;
   const k = document.getElementById('lk_kasir').value;
 
-  const rows = (DB.Penjualan || []).filter(r =>
-    (!d1 || r.Tanggal >= d1) &&
-    (!d2 || r.Tanggal <= d2) &&
-    (!shift || (r.Shift || 'Shift 1') === shift) &&
-    (!metode || (r.MetodeBayar || 'Tunai') === metode) &&
-    (!k || r.Kasir === k)
-  );
+  const rows = (DB.Penjualan || []).filter(r => {
+    const tglFaktur = r.TanggalFaktur || r.Tanggal;
+    return (!d1 || tglFaktur >= d1) &&
+      (!d2 || tglFaktur <= d2) &&
+      (!shift || (r.Shift || 'Shift 1') === shift) &&
+      (!metode || (r.MetodeBayar || 'Tunai') === metode) &&
+      (!k || r.Kasir === k);
+  });
 
   const totAll = Math.round(rows.reduce((s, r) => s + Number(r.Total || 0), 0));
   const byMetode = {};
@@ -85,7 +86,7 @@ function filterLapKasir() {
   document.getElementById('lk_body').innerHTML = rows.map(r => `
     <tr>
       <td><b>${r.NoFaktur}</b></td>
-      <td>${r.Tanggal}</td>
+      <td>${r.TanggalFaktur || r.Tanggal}</td>
       <td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td>
       <td>${r.Kasir}</td>
       <td>${r.CustomerNama}</td>
@@ -110,7 +111,7 @@ function renderLapPenjualan() {
       </div>
       <div class="table-wrap">
         <table id="tblLapJual">
-          <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Customer</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th></tr></thead>
+          <thead><tr><th>No Invoice</th><th>Tgl Faktur</th><th>Shift</th><th>Customer</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th></tr></thead>
           <tbody id="lp_body"></tbody>
         </table>
       </div>
@@ -121,12 +122,15 @@ function renderLapPenjualan() {
 
 function filterLapPenjualan() {
   const d1 = document.getElementById('lp_d1').value, d2 = document.getElementById('lp_d2').value;
-  const rows = (DB.Penjualan || []).filter(r => (!d1 || r.Tanggal >= d1) && (!d2 || r.Tanggal <= d2));
+  const rows = (DB.Penjualan || []).filter(r => {
+    const tglFaktur = r.TanggalFaktur || r.Tanggal;
+    return (!d1 || tglFaktur >= d1) && (!d2 || tglFaktur <= d2);
+  });
   const tot = Math.round(rows.reduce((s, r) => s + Number(r.Total || 0), 0));
   document.getElementById('lp_body').innerHTML = rows.map(r => `
     <tr>
       <td><b>${r.NoFaktur}</b></td>
-      <td>${r.Tanggal}</td>
+      <td>${r.TanggalFaktur || r.Tanggal}</td>
       <td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td>
       <td>${r.CustomerNama}</td>
       <td>${rp(r.Subtotal)}</td>
@@ -164,7 +168,10 @@ function filterLapBarang() {
   const d1 = document.getElementById('lb_d1').value, d2 = document.getElementById('lb_d2').value;
   const kat = document.getElementById('lb_kat').value, sup = document.getElementById('lb_sup').value;
   const map = {};
-  (DB.Penjualan || []).filter(r => (!d1 || r.Tanggal >= d1) && (!d2 || r.Tanggal <= d2)).forEach(r => {
+  (DB.Penjualan || []).filter(r => {
+    const tglFaktur = r.TanggalFaktur || r.Tanggal;
+    return (!d1 || tglFaktur >= d1) && (!d2 || tglFaktur <= d2);
+  }).forEach(r => {
     let items = []; try { items = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
     items.forEach(it => {
       const itemSup = it.supplier || getLastSupplierForProduct(it.produkId) || 'Umum';
@@ -189,7 +196,7 @@ function renderLapCustomer() {
         <div class="form-group"><label>Customer</label><select id="lc_cust" class="form-control"><option value="">-- Semua Customer --</option><option value="Umum">Umum</option>${custs.map(c => `<option value="${c}">${c}</option>`).join('')}</select></div>
         <div class="form-group" style="justify-content:end;"><button class="btn btn-primary" onclick="filterLapCust()">Tampilkan</button></div>
       </div>
-      <div class="table-wrap"><table id="tblLapCust"><thead><tr><th>No Invoice</th><th>Tanggal</th><th>Customer</th><th>Diskon</th><th>Total Belanja</th></tr></thead><tbody id="lc_body"></tbody></table></div>
+      <div class="table-wrap"><table id="tblLapCust"><thead><tr><th>No Invoice</th><th>Tgl Faktur</th><th>Customer</th><th>Diskon</th><th>Total Belanja</th></tr></thead><tbody id="lc_body"></tbody></table></div>
     </div>
   `;
   filterLapCust();
@@ -199,7 +206,7 @@ function filterLapCust() {
   const c = document.getElementById('lc_cust').value;
   const rows = (DB.Penjualan || []).filter(r => !c || r.CustomerNama === c);
   const tot = Math.round(rows.reduce((s, r) => s + Number(r.Total || 0), 0));
-  document.getElementById('lc_body').innerHTML = rows.map(r => `<tr><td>${r.NoFaktur}</td><td>${r.Tanggal}</td><td><b>${r.CustomerNama}</b></td><td>${rp(r.DiskonNominal)}</td><td><b>${rp(r.Total)}</b></td></tr>`).join('') + `<tr style="background:#f1f5f9;font-weight:700;"><td colspan="4">TOTAL BELANJA CUSTOMER</td><td>${rp(tot)}</td></tr>`;
+  document.getElementById('lc_body').innerHTML = rows.map(r => `<tr><td>${r.NoFaktur}</td><td>${r.TanggalFaktur || r.Tanggal}</td><td><b>${r.CustomerNama}</b></td><td>${rp(r.DiskonNominal)}</td><td><b>${rp(r.Total)}</b></td></tr>`).join('') + `<tr style="background:#f1f5f9;font-weight:700;"><td colspan="4">TOTAL BELANJA CUSTOMER</td><td>${rp(tot)}</td></tr>`;
 }
 
 /* --- 5. LAPORAN MUTASI / KARTU STOK --- */
@@ -417,7 +424,7 @@ function savePrinter(e) {
   });
 }
 
-/* --- 11. MANAJEMEN USER & HAK AKSES --- */
+/* --- 11. MANAJEMEN USER & HAK AKSES (TANPA ROLE - BEBAS PILIH FITUR) --- */
 const PERMISSION_GROUPS = [
   { title: 'Utama & Transaksi', items: [
     { id: 'dashboard', label: 'Dashboard' },
@@ -457,8 +464,13 @@ const PERMISSION_GROUPS = [
   ]}
 ];
 
+const ALL_PERMISSION_LABELS = Object.fromEntries(
+  PERMISSION_GROUPS.flatMap(g => g.items.map(it => [it.id, it.label]))
+);
+
 function toggleAllPermissions(checked) {
   document.querySelectorAll('.usr-perm-cb').forEach(cb => { cb.checked = checked; });
+  syncAllPermCheckbox();
 }
 
 function syncAllPermCheckbox() {
@@ -468,18 +480,18 @@ function syncAllPermCheckbox() {
   if (masterCb) masterCb.checked = allChecked;
 }
 
-function applyRolePresetPermissions() {
-  const role = document.getElementById('usr_Role').value;
-  if (role === 'Admin') {
-    toggleAllPermissions(true);
-    syncAllPermCheckbox();
-  } else if (role === 'Kasir') {
-    const kasirDefaults = ['dashboard', 'kasir', 'retur_jual', 'setoran_kasir', 'cek_harga', 'lap_kasir', 'ganti_password'];
-    document.querySelectorAll('.usr-perm-cb').forEach(cb => {
-      cb.checked = kasirDefaults.includes(cb.value);
-    });
-    syncAllPermCheckbox();
+function formatAksesBadges(aksesMenu) {
+  const raw = String(aksesMenu || '').trim();
+  if (raw.toUpperCase() === 'ALL') {
+    return '<span class="badge badge-green">ALL (Semua Fitur)</span>';
   }
+  const ids = raw.split(',').map(s => s.trim()).filter(Boolean);
+  if (!ids.length) return '<span class="badge badge-red">Tidak ada akses</span>';
+  const names = ids.map(id => ALL_PERMISSION_LABELS[id] || id);
+  if (names.length <= 4) {
+    return names.map(n => `<span class="badge badge-blue" style="margin:1px;">${n}</span>`).join(' ');
+  }
+  return `<span class="badge badge-blue" title="${names.join(', ')}">${names.length} Fitur (${names.slice(0, 2).join(', ')}, ...)</span>`;
 }
 
 function renderUsers() {
@@ -488,31 +500,24 @@ function renderUsers() {
     ${renderSubTabBar('Daftar User & Hak Akses', list.length)}
     <div id="tabPanel_form" class="acc-panel" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
       <div class="card">
-        <div class="card-header"><div class="card-title">Form User & Hak Akses</div></div>
+        <div class="card-header"><div class="card-title">Form User & Hak Akses Fitur</div></div>
         <form onsubmit="saveUser(event)">
           <input type="hidden" id="usr_ID">
           <div class="table-wrap"><table class="form-table">
-            <thead><tr><th>Username *</th><th>Password *</th><th>Nama Lengkap *</th><th>Role</th></tr></thead>
+            <thead><tr><th>Username *</th><th>Password *</th><th>Nama Lengkap *</th></tr></thead>
             <tbody><tr>
-              <td><input type="text" id="usr_Username" class="form-control" placeholder="cth: kasir01" required></td>
+              <td><input type="text" id="usr_Username" class="form-control" placeholder="cth: magang01" required></td>
               <td><input type="text" id="usr_Password" class="form-control" placeholder="Password login..." required></td>
               <td><input id="usr_Nama" class="form-control" placeholder="Nama user" required></td>
-              <td>
-                <select id="usr_Role" class="form-control" onchange="applyRolePresetPermissions()">
-                  <option value="Kasir">Kasir</option>
-                  <option value="Admin">Admin</option>
-                  <option value="Gudang">Gudang</option>
-                </select>
-              </td>
             </tr></tbody>
           </table></div>
 
           <div class="form-group" style="margin-top:12px;">
-            <label>Pilih Hak Akses Menu:</label>
+            <label>Centang Fitur / Menu yang Boleh Dibuka User Ini:</label>
             <div class="perm-wrapper">
               <div class="perm-all-bar">
                 <input type="checkbox" id="usr_perm_all" onchange="toggleAllPermissions(this.checked)">
-                <label for="usr_perm_all" style="cursor:pointer; margin:0;">Pilih Semua Menu (Full Access / ALL)</label>
+                <label for="usr_perm_all" style="cursor:pointer; margin:0;">Pilih Semua Fitur (Full Access / ALL)</label>
               </div>
               <div class="perm-groups">
                 ${PERMISSION_GROUPS.map(g => `
@@ -540,19 +545,23 @@ function renderUsers() {
 
     <div id="tabPanel_list" class="acc-panel" style="display:${SUB_TAB === 'list' ? 'block' : 'none'};">
       <div class="card">
-        <div class="card-header"><div class="card-title">Daftar User Terdaftar</div><button class="btn btn-primary btn-sm" onclick="newUserForm()"><i class="fa-solid fa-plus"></i> Data Baru</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Username</th><th>Nama</th><th>Role</th><th>Akses Menu</th><th>Aksi</th></tr></thead>
-        <tbody>${list.map(u => {
-          const aksesText = String(u.AksesMenu || '').trim().toUpperCase() === 'ALL'
-            ? '<span class="badge badge-green">ALL (Semua Menu)</span>'
-            : `<span class="badge badge-blue">${String(u.AksesMenu || '').split(',').filter(Boolean).length} Menu</span>`;
-          return `<tr><td><b>${u.Username || u.Email}</b></td><td>${u.Nama}</td><td><span class="badge badge-blue">${u.Role}</span></td><td>${aksesText}</td>
-          <td><button class="btn btn-warning btn-sm" onclick="editUser('${u.ID}')"><i class="fa-solid fa-pen"></i></button> <button class="btn btn-danger btn-sm" onclick="confirmDelete('Users','${u.ID}')"><i class="fa-solid fa-trash"></i></button></td></tr>`;
-        }).join('')}</tbody></table></div>
+        <div class="card-header"><div class="card-title">Daftar User Terdaftar</div><button class="btn btn-primary btn-sm" onclick="newUserForm()"><i class="fa-solid fa-plus"></i> User Baru</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Username</th><th>Nama</th><th>Fitur yang Diizinkan</th><th>Aksi</th></tr></thead>
+        <tbody>${list.map(u => `
+          <tr>
+            <td><b>${u.Username || u.Email}</b></td>
+            <td>${u.Nama}</td>
+            <td>${formatAksesBadges(u.AksesMenu)}</td>
+            <td>
+              <button class="btn btn-warning btn-sm" onclick="editUser('${u.ID}')"><i class="fa-solid fa-pen"></i></button>
+              <button class="btn btn-danger btn-sm" onclick="confirmDelete('Users','${u.ID}')"><i class="fa-solid fa-trash"></i></button>
+            </td>
+          </tr>
+        `).join('')}</tbody></table></div>
       </div>
     </div>
   `;
-  applyRolePresetPermissions();
+  toggleAllPermissions(false);
 }
 
 function newUserForm() {
@@ -561,8 +570,7 @@ function newUserForm() {
   document.getElementById('usr_Username').value = '';
   document.getElementById('usr_Password').value = '';
   document.getElementById('usr_Nama').value = '';
-  document.getElementById('usr_Role').value = 'Kasir';
-  applyRolePresetPermissions();
+  toggleAllPermissions(false);
 }
 
 function editUser(id) {
@@ -573,7 +581,6 @@ function editUser(id) {
   document.getElementById('usr_Username').value = row.Username || row.Email || '';
   document.getElementById('usr_Password').value = row.Password || '';
   document.getElementById('usr_Nama').value = row.Nama || '';
-  document.getElementById('usr_Role').value = row.Role || 'Kasir';
 
   const rawAkses = String(row.AksesMenu || '').trim();
   if (rawAkses.toUpperCase() === 'ALL') {
@@ -583,8 +590,8 @@ function editUser(id) {
     document.querySelectorAll('.usr-perm-cb').forEach(cb => {
       cb.checked = allowed.includes(cb.value);
     });
+    syncAllPermCheckbox();
   }
-  syncAllPermCheckbox();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -595,7 +602,7 @@ function saveUser(e) {
   const checkedVals = allCbs.filter(cb => cb.checked).map(cb => cb.value);
 
   if (checkedVals.length === 0) {
-    return showAlertModal('Pilih minimal 1 hak akses menu untuk user ini!', 'Hak Akses Kosong');
+    return showAlertModal('Pilih minimal 1 fitur yang boleh dibuka user ini!', 'Hak Akses Kosong');
   }
 
   const aksesStr = (checkedVals.length === allCbs.length) ? 'ALL' : checkedVals.join(',');
@@ -604,7 +611,6 @@ function saveUser(e) {
     Username: uname,
     Password: document.getElementById('usr_Password').value,
     Nama: document.getElementById('usr_Nama').value.trim(),
-    Role: document.getElementById('usr_Role').value,
     AksesMenu: aksesStr
   });
 }
