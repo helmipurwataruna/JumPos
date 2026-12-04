@@ -222,7 +222,6 @@ const API = {
         record.Selisih = (Number(record.StokFisik) || 0) - (Number(record.StokSistem) || 0);
       }
       if (sheetName === 'Penjualan') {
-        // Edit penjualan tidak mengubah Tanggal (tanggal input), tapi bisa mengubah TanggalFaktur
         if (oldRec && oldRec.Tanggal) {
           record.Tanggal = oldRec.Tanggal;
         } else if (!record.Tanggal) {
@@ -326,16 +325,40 @@ const API = {
         }
         const delta = record.Jenis === 'Penambahan' ? Number(record.Qty) : -Number(record.Qty);
         await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Revisi Stock (' + record.Jenis + ')', record.NoRevisi, record.Alasan);
-      } else if (sheetName === 'PurchaseOrder') {
-        if (record.Status === 'Diterima' && (!oldRec || oldRec.Status !== 'Diterima')) {
-          await rpcAdjustStock(record.ProdukID, Number(record.QtyOrder), record.Tanggal, 'Penerimaan PO', record.NoPO, 'Supplier: ' + record.Supplier);
-        }
       }
 
       const freshDB = await this.getAllData();
       return { success: true, id: record.ID, data: freshDB };
     } catch (e) {
       return { success: false, message: e.message || 'Gagal menyimpan ke Supabase.' };
+    }
+  },
+
+  async savePurchaseOrderBatch(records) {
+    try {
+      const sb = getSB();
+      const payloads = records.map((rec, idx) => {
+        if (!rec.ID) rec.ID = `PO-${Date.now()}-${idx}`;
+        return rowToDb('PurchaseOrder', rec);
+      });
+      const { error } = await sb.from('purchase_order').upsert(payloads, { onConflict: 'id' });
+      if (error) throw error;
+      const freshDB = await this.getAllData();
+      return { success: true, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal menyimpan Purchase Order.' };
+    }
+  },
+
+  async updatePurchaseOrderStatus(noPO, status) {
+    try {
+      const sb = getSB();
+      const { error } = await sb.from('purchase_order').update({ status: String(status) }).eq('no_po', String(noPO));
+      if (error) throw error;
+      const freshDB = await this.getAllData();
+      return { success: true, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal memperbarui status PO.' };
     }
   },
 
