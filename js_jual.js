@@ -129,7 +129,7 @@ function renderKasir() {
         <div class="card trx-side">
           <div class="total-box">
             <div style="display:flex; justify-content:space-between; font-size:11px; opacity:0.85;">
-              <span>TOTAL TAGIHAN (DIBULATKAN)</span>
+              <span>TOTAL TAGIHAN</span>
               <span>Kasir: <b>${USER ? USER.Nama : '-'}</b></span>
             </div>
             <div class="big" id="posGrandTotal">Rp 0</div>
@@ -211,7 +211,7 @@ function renderKasir() {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Invoice</th><th>Tgl Input</th><th>Tgl Faktur</th><th>Shift</th><th>Customer</th><th>Kasir</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Invoice</th><th>Tgl Input</th><th>Tgl Faktur</th><th>Shift</th><th>Customer</th><th>Kasir</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th><th>Struk</th></tr></thead>
             <tbody>
               ${list.slice().reverse().map(r => `<tr>
                 <td><b>${r.NoFaktur}</b></td>
@@ -222,9 +222,7 @@ function renderKasir() {
                 <td>${rp(r.Subtotal)}</td><td>${rp(r.DiskonNominal)} (${r.DiskonPersen}%)</td><td><b>${rp(r.Total)}</b></td>
                 <td><span class="badge badge-green">${r.MetodeBayar || 'Tunai'}</span></td>
                 <td>
-                  <button class="btn btn-primary btn-sm" onclick="openReceipt('${r.ID}')"><i class="fa-solid fa-print"></i></button>
-                  <button class="btn btn-warning btn-sm" onclick="editPenjualan('${r.ID}')"><i class="fa-solid fa-pen"></i></button>
-                  <button class="btn btn-danger btn-sm" onclick="confirmDelete('Penjualan','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
+                  <button class="btn btn-primary btn-sm" title="Cetak Struk" onclick="openReceipt('${r.ID}')"><i class="fa-solid fa-print"></i></button>
                 </td>
               </tr>`).join('')}
             </tbody>
@@ -551,7 +549,6 @@ function updatePosSummary() {
 function executeSavePenjualan() {
   const s = updatePosSummary();
   const oldInv = EDIT_POS_ID ? (DB.Penjualan || []).find(x => x.ID === EDIT_POS_ID) : null;
-  // Edit penjualan tidak mengubah Tanggal (tanggal input), tapi bisa mengubah TanggalFaktur
   const tglInput = oldInv && oldInv.Tanggal
     ? oldInv.Tanggal
     : (document.getElementById('pos_tgl_input')?.value || today());
@@ -625,30 +622,16 @@ function savePenjualan() {
   executeSavePenjualan();
 }
 
-function editPenjualan(id) {
-  const r = DB.Penjualan.find(x => x.ID === id);
-  if (!r) return;
-  EDIT_POS_ID = r.ID; SELECTED_POS_ITEM = null; SUB_TAB = 'form';
-  if (r.Shift) CURRENT_SHIFT = r.Shift;
-  try { POS_CART = JSON.parse(r.ItemsJSON || '[]'); } catch(e) { POS_CART = []; }
-  renderKasir();
-  document.getElementById('pos_faktur').value = r.NoFaktur;
-  if (document.getElementById('pos_tgl_input')) {
-    document.getElementById('pos_tgl_input').value = r.Tanggal || today();
-  }
-  document.getElementById('pos_tgl').value = r.TanggalFaktur || r.Tanggal || today();
-  if (r.CustomerID) {
-    const c = (DB.Customer || []).find(x => x.ID === r.CustomerID);
-    if (c) applyPosCustomer(c);
-  }
-  if (r.MetodeBayar && document.getElementById('pos_metode')) {
-    document.getElementById('pos_metode').value = r.MetodeBayar;
-  }
-  document.getElementById('pos_bayar').value = Math.round(Number(r.Bayar) || 0);
-  updatePosSummary();
-}
-
 function resetKasir() { POS_CART = []; EDIT_POS_ID = null; SELECTED_POS_ITEM = null; SUB_TAB = 'form'; renderKasir(); }
+
+function receiptLine(label, val, isBold = false) {
+  return `
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; width:100%;">
+      <span style="flex-shrink:0;">${label}</span>
+      <span style="text-align:right; word-break:break-word; ${isBold ? 'font-weight:700;' : ''}">${val}</span>
+    </div>
+  `;
+}
 
 function openReceipt(id) {
   const r = DB.Penjualan.find(x => x.ID === id);
@@ -656,14 +639,41 @@ function openReceipt(id) {
   const prt = (DB.SettingPrinter || [])[0] || { NamaToko: 'JumPos', AlamatToko: '', Telepon: '', UkuranKertas: '58mm', FooterStruk: 'Terima kasih' };
   const width = prt.UkuranKertas === '80mm' ? '300px' : (prt.UkuranKertas === 'A4' ? '500px' : '220px');
   let items = []; try { items = JSON.parse(r.ItemsJSON || '[]'); } catch(e) {}
-  document.getElementById('receiptContent').style.width = width;
-  document.getElementById('receiptContent').innerHTML = `
-    <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:8px; margin-bottom:8px;"><b>${prt.NamaToko}</b><br>${prt.AlamatToko}<br>Telp: ${prt.Telepon}</div>
-    <div>No: ${r.NoFaktur}<br>Tgl: ${r.TanggalFaktur || r.Tanggal} (${r.Shift || 'Shift 1'})<br>Kasir: ${r.Kasir}<br>Cust: ${r.CustomerNama}</div>
-    <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; margin:8px 0; padding:6px 0;">
-      ${items.map(it => `<div>${it.nama}<br>${it.qty} x ${rp(it.harga)} = <b>${rp(it.subtotal)}</b></div>`).join('')}
+  const rc = document.getElementById('receiptContent');
+  rc.style.width = width;
+  rc.style.boxSizing = 'border-box';
+  rc.style.padding = '4px 6px';
+  rc.style.fontSize = '12px';
+  rc.style.lineHeight = '1.45';
+  rc.innerHTML = `
+    <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:8px; margin-bottom:8px;">
+      <b>${prt.NamaToko}</b><br>${prt.AlamatToko}<br>Telp: ${prt.Telepon}
     </div>
-    <div>Subtotal: ${rp(r.Subtotal)}<br>Diskon: ${rp(r.DiskonNominal)}<br><b>TOTAL: ${rp(r.Total)}</b><br>Metode: ${r.MetodeBayar || 'Tunai'}<br>Bayar: ${rp(r.Bayar)}<br>Kembali: ${rp(r.Kembali)}</div>
+    <div>
+      ${receiptLine('No:', r.NoFaktur)}
+      ${receiptLine('Tgl:', `${r.TanggalFaktur || r.Tanggal} (${r.Shift || 'Shift 1'})`)}
+      ${receiptLine('Kasir:', r.Kasir)}
+      ${receiptLine('Cust:', r.CustomerNama)}
+    </div>
+    <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; margin:8px 0; padding:6px 0;">
+      ${items.map(it => `
+        <div style="margin-bottom:4px;">
+          <div>${it.nama}</div>
+          <div style="display:flex; justify-content:space-between; align-items:baseline; gap:6px; width:100%;">
+            <span>${it.qty} x ${rp(it.harga)} =</span>
+            <b style="text-align:right; white-space:nowrap;">${rp(it.subtotal)}</b>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+    <div>
+      ${receiptLine('Subtotal:', rp(r.Subtotal))}
+      ${receiptLine('Diskon:', rp(r.DiskonNominal))}
+      ${receiptLine('TOTAL:', rp(r.Total), true)}
+      ${receiptLine('Metode:', r.MetodeBayar || 'Tunai')}
+      ${receiptLine('Bayar:', rp(r.Bayar))}
+      ${receiptLine('Kembali:', rp(r.Kembali))}
+    </div>
     <div style="text-align:center; border-top:1px dashed #000; margin-top:8px; padding-top:8px;">${prt.FooterStruk}</div>
   `;
   document.getElementById('printModal').style.display = 'flex';
@@ -774,14 +784,11 @@ function renderReturJual() {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Retur</th><th>Tanggal</th><th>No Invoice</th><th>Customer</th><th>Produk Diretur</th><th>Total Qty</th><th>Total Retur</th><th>Alasan</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Retur</th><th>Tanggal</th><th>No Invoice</th><th>Customer</th><th>Produk Diretur</th><th>Total Qty</th><th>Total Retur</th><th>Alasan</th></tr></thead>
             <tbody>
               ${list.slice().reverse().map(r => `<tr>
                 <td><b>${r.NoRetur}</b></td><td>${r.Tanggal}</td><td>${r.NoFaktur}</td><td>${r.CustomerNama || '-'}</td>
                 <td>${r.ProdukNama}</td><td>${r.Qty}</td><td><b>${rp(r.Total)}</b></td><td>${r.Alasan || '-'}</td>
-                <td>
-                  <button class="btn btn-danger btn-sm" onclick="confirmDelete('ReturPenjualan','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
-                </td>
               </tr>`).join('')}
             </tbody>
           </table>
@@ -1072,7 +1079,7 @@ function renderSetoranKasir() {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Setoran</th><th>Tanggal</th><th>Shift</th><th>Kasir</th><th>Total Tunai</th><th>Non-Tunai</th><th>Pengeluaran</th><th>Cash Fisik</th><th>Selisih</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Setoran</th><th>Tanggal</th><th>Shift</th><th>Kasir</th><th>Total Tunai</th><th>Non-Tunai</th><th>Pengeluaran</th><th>Cash Fisik</th><th>Selisih</th><th>Cetak</th></tr></thead>
             <tbody>
               ${list.slice().reverse().map(r => `<tr>
                 <td><b>${r.NoSetoran}</b></td><td>${r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift}</span></td><td>${r.Kasir}</td>
@@ -1080,7 +1087,6 @@ function renderSetoranKasir() {
                 <td><span class="badge ${Number(r.Selisih) === 0 ? 'badge-green' : (Number(r.Selisih) < 0 ? 'badge-red' : 'badge-amber')}">${rp(r.Selisih)}</span></td>
                 <td>
                   <button class="btn btn-primary btn-sm" title="Print Laporan Shift" onclick="openSetoranReceipt('${r.ID}')"><i class="fa-solid fa-print"></i></button>
-                  <button class="btn btn-danger btn-sm" onclick="confirmDelete('SetoranKasir','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
                 </td>
               </tr>`).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted);">Belum ada riwayat setoran kasir.</td></tr>'}
             </tbody>
@@ -1214,29 +1220,39 @@ function openSetoranReceipt(id) {
   let metodeList = []; try { metodeList = JSON.parse(r.RincianMetodeJSON || '[]'); } catch (e) {}
   let keluarList = []; try { keluarList = JSON.parse(r.PengeluaranJSON || '[]'); } catch (e) {}
 
-  document.getElementById('receiptContent').style.width = width;
-  document.getElementById('receiptContent').innerHTML = `
+  const rc = document.getElementById('receiptContent');
+  rc.style.width = width;
+  rc.style.boxSizing = 'border-box';
+  rc.style.padding = '4px 6px';
+  rc.style.fontSize = '12px';
+  rc.style.lineHeight = '1.45';
+  rc.innerHTML = `
     <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:6px; margin-bottom:6px;">
       <b>${prt.NamaToko}</b><br>LAPORAN SETORAN SHIFT
     </div>
-    <div>No: ${r.NoSetoran}<br>Tgl: ${r.Tanggal}<br>Shift: ${r.Shift}<br>Kasir: ${r.Kasir}</div>
+    <div>
+      ${receiptLine('No:', r.NoSetoran)}
+      ${receiptLine('Tgl:', r.Tanggal)}
+      ${receiptLine('Shift:', r.Shift)}
+      ${receiptLine('Kasir:', r.Kasir)}
+    </div>
     <div style="border-top:1px dashed #000; margin-top:6px; padding-top:6px;">
       <b>RINCIAN PENJUALAN:</b>
-      ${metodeList.map(m => `<div>- ${m.nama} (${m.trx}x): <b>${rp(m.total)}</b></div>`).join('')}
-      <div style="margin-top:4px;">Total Omzet: <b>${rp(r.TotalPenjualan)}</b></div>
+      ${metodeList.map(m => receiptLine(`- ${m.nama} (${m.trx}x):`, rp(m.total), true)).join('')}
+      <div style="margin-top:4px;">${receiptLine('Total Omzet:', rp(r.TotalPenjualan), true)}</div>
     </div>
     <div style="border-top:1px dashed #000; margin-top:6px; padding-top:6px;">
       <b>PENGELUARAN KASIR:</b>
-      ${keluarList.length ? keluarList.map(k => `<div>- ${k.keterangan || 'Pengeluaran'}: ${rp(k.nominal)}</div>`).join('') : '<div>- Tidak ada pengeluaran</div>'}
-      <div>Total Keluar: <b>${rp(r.TotalPengeluaran)}</b></div>
+      ${keluarList.length ? keluarList.map(k => receiptLine(`- ${k.keterangan || 'Pengeluaran'}:`, rp(k.nominal))).join('') : '<div>- Tidak ada pengeluaran</div>'}
+      ${receiptLine('Total Keluar:', rp(r.TotalPengeluaran), true)}
     </div>
     <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; margin:6px 0; padding:6px 0;">
-      Modal Awal: ${rp(r.ModalAwal)}<br>
-      Penjualan Tunai: ${rp(r.TotalTunai)}<br>
-      Kas Seharusnya: <b>${rp(r.KasSeharusnya)}</b><br>
-      Uang Cash Fisik: <b>${rp(r.KasFisik)}</b><br>
-      Selisih: <b>${rp(r.Selisih)}</b>
-      ${r.Catatan ? `<br>Catatan: ${r.Catatan}` : ''}
+      ${receiptLine('Modal Awal:', rp(r.ModalAwal))}
+      ${receiptLine('Penjualan Tunai:', rp(r.TotalTunai))}
+      ${receiptLine('Kas Seharusnya:', rp(r.KasSeharusnya), true)}
+      ${receiptLine('Uang Cash Fisik:', rp(r.KasFisik), true)}
+      ${receiptLine('Selisih:', rp(r.Selisih), true)}
+      ${r.Catatan ? receiptLine('Catatan:', r.Catatan) : ''}
     </div>
     <div style="text-align:center; margin-top:8px;">Ttd Kasir: (${r.Kasir})</div>
   `;
