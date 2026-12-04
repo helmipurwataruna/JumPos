@@ -143,8 +143,12 @@ function renderKasir() {
                   <td><input id="pos_faktur" class="form-control" value="${invNo}" readonly></td>
                 </tr>
                 <tr>
-                  <td class="td-label">Tanggal Transaksi</td>
-                  <td><input type="date" id="pos_tgl" class="form-control" value="${tglNow}" readonly></td>
+                  <td class="td-label">Tanggal Input</td>
+                  <td><input type="date" id="pos_tgl_input" class="form-control" value="${tglNow}" readonly></td>
+                </tr>
+                <tr>
+                  <td class="td-label">Tanggal Faktur</td>
+                  <td><input type="date" id="pos_tgl" class="form-control" value="${tglNow}"></td>
                 </tr>
                 <tr>
                   <td class="td-label">Customer (F3)</td>
@@ -207,10 +211,13 @@ function renderKasir() {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Customer</th><th>Kasir</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Invoice</th><th>Tgl Input</th><th>Tgl Faktur</th><th>Shift</th><th>Customer</th><th>Kasir</th><th>Subtotal</th><th>Diskon</th><th>Total</th><th>Metode</th><th>Aksi</th></tr></thead>
             <tbody>
               ${list.slice().reverse().map(r => `<tr>
-                <td><b>${r.NoFaktur}</b></td><td>${r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td>
+                <td><b>${r.NoFaktur}</b></td>
+                <td>${r.Tanggal || '-'}</td>
+                <td>${r.TanggalFaktur || r.Tanggal || '-'}</td>
+                <td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td>
                 <td>${r.CustomerNama}</td><td>${r.Kasir}</td>
                 <td>${rp(r.Subtotal)}</td><td>${rp(r.DiskonNominal)} (${r.DiskonPersen}%)</td><td><b>${rp(r.Total)}</b></td>
                 <td><span class="badge badge-green">${r.MetodeBayar || 'Tunai'}</span></td>
@@ -526,7 +533,7 @@ function updatePosSummary() {
   const tipeMetode = selMetode?.options[selMetode.selectedIndex]?.dataset?.tipe || 'Tunai';
 
   const bayarEl = document.getElementById('pos_bayar');
-  if (bayarEl && tipeMetode !== 'Tunai' && Number(bayarEl.value) === 0 && total > 0) {
+  if (bayarEl && tipeMetode !== 'Tunai') {
     bayarEl.value = total;
   }
   const bayar = Math.round(Number(bayarEl?.value) || 0);
@@ -543,15 +550,21 @@ function updatePosSummary() {
 
 function executeSavePenjualan() {
   const s = updatePosSummary();
-  const tglTransaksi = today(); // Selalu dikunci sesuai waktu transaksi hari ini
+  const oldInv = EDIT_POS_ID ? (DB.Penjualan || []).find(x => x.ID === EDIT_POS_ID) : null;
+  // Edit penjualan tidak mengubah Tanggal (tanggal input), tapi bisa mengubah TanggalFaktur
+  const tglInput = oldInv && oldInv.Tanggal
+    ? oldInv.Tanggal
+    : (document.getElementById('pos_tgl_input')?.value || today());
+  const tglFaktur = document.getElementById('pos_tgl')?.value || tglInput;
   const invNo = EDIT_POS_ID
     ? document.getElementById('pos_faktur').value
-    : (typeof getNextDailyInvoiceNo === 'function' ? getNextDailyInvoiceNo(tglTransaksi) : document.getElementById('pos_faktur').value);
+    : (typeof getNextDailyInvoiceNo === 'function' ? getNextDailyInvoiceNo(tglInput) : document.getElementById('pos_faktur').value);
 
   submitCRUD('Penjualan', {
     ID: EDIT_POS_ID || '',
     NoFaktur: invNo,
-    Tanggal: tglTransaksi,
+    Tanggal: tglInput,
+    TanggalFaktur: tglFaktur,
     Shift: CURRENT_SHIFT || 'Shift 1',
     Kasir: USER.Nama,
     CustomerID: s.cust ? s.cust.ID : '',
@@ -574,7 +587,7 @@ function executeSavePenjualan() {
 function savePenjualan() {
   if (POS_CART.length === 0) return showAlertModal('Keranjang masih kosong!');
   const s = updatePosSummary();
-  if (s.tipeMetode === 'Tunai' && s.bayar < s.total) {
+  if (s.bayar < s.total) {
     return showAlertModal(`Nominal Bayar (${rp(s.bayar)}) kurang dari Total Tagihan (${rp(s.total)})!`, 'Pembayaran Kurang');
   }
 
@@ -620,7 +633,10 @@ function editPenjualan(id) {
   try { POS_CART = JSON.parse(r.ItemsJSON || '[]'); } catch(e) { POS_CART = []; }
   renderKasir();
   document.getElementById('pos_faktur').value = r.NoFaktur;
-  document.getElementById('pos_tgl').value = r.Tanggal;
+  if (document.getElementById('pos_tgl_input')) {
+    document.getElementById('pos_tgl_input').value = r.Tanggal || today();
+  }
+  document.getElementById('pos_tgl').value = r.TanggalFaktur || r.Tanggal || today();
   if (r.CustomerID) {
     const c = (DB.Customer || []).find(x => x.ID === r.CustomerID);
     if (c) applyPosCustomer(c);
@@ -643,7 +659,7 @@ function openReceipt(id) {
   document.getElementById('receiptContent').style.width = width;
   document.getElementById('receiptContent').innerHTML = `
     <div style="text-align:center; border-bottom:1px dashed #000; padding-bottom:8px; margin-bottom:8px;"><b>${prt.NamaToko}</b><br>${prt.AlamatToko}<br>Telp: ${prt.Telepon}</div>
-    <div>No: ${r.NoFaktur}<br>Tgl: ${r.Tanggal} (${r.Shift || 'Shift 1'})<br>Kasir: ${r.Kasir}<br>Cust: ${r.CustomerNama}</div>
+    <div>No: ${r.NoFaktur}<br>Tgl: ${r.TanggalFaktur || r.Tanggal} (${r.Shift || 'Shift 1'})<br>Kasir: ${r.Kasir}<br>Cust: ${r.CustomerNama}</div>
     <div style="border-top:1px dashed #000; border-bottom:1px dashed #000; margin:8px 0; padding:6px 0;">
       ${items.map(it => `<div>${it.nama}<br>${it.qty} x ${rp(it.harga)} = <b>${rp(it.subtotal)}</b></div>`).join('')}
     </div>
@@ -666,7 +682,7 @@ function renderReturJual() {
     invDl.id = 'rjInvoiceDatalist';
     document.body.appendChild(invDl);
   }
-  invDl.innerHTML = invList.map(inv => `<option value="${inv.NoFaktur}">${inv.NoFaktur} | ${inv.Tanggal} | ${inv.CustomerNama} (${rp(inv.Total)})</option>`).join('');
+  invDl.innerHTML = invList.map(inv => `<option value="${inv.NoFaktur}">${inv.NoFaktur} | ${inv.TanggalFaktur || inv.Tanggal} | ${inv.CustomerNama} (${rp(inv.Total)})</option>`).join('');
 
   document.getElementById('mainContent').innerHTML = `
     ${renderSubTabBar('Daftar Retur Penjualan', list.length, 'Input Retur Jual')}
@@ -793,18 +809,36 @@ function loadInvoiceForReturJual() {
   let invItems = [];
   try { invItems = JSON.parse(inv.ItemsJSON || '[]'); } catch (e) {}
 
-  // Uraikan item (jika ada bundling, uraikan komponennya agar stok kembali ke masing-masing produk)
+  // Uraikan item (jika bundling, hitung harga komponen secara pro-rata terhadap harga paket aktual)
   const expanded = [];
   invItems.forEach(it => {
-    if (it.isBundling && Array.isArray(it.bundleItems)) {
-      it.bundleItems.forEach(comp => {
+    if (it.isBundling && Array.isArray(it.bundleItems) && it.bundleItems.length > 0) {
+      const hargaPaket = Math.round(Number(it.harga) || 0);
+      const compWeights = it.bundleItems.map(comp => {
         const pComp = (DB.Produk || []).find(x => x.ID === comp.produkId);
-        const hrgComp = pComp ? Math.round(Number(pComp.HargaJualSesudahPPN || pComp.HargaNormal) || 0) : 0;
+        const normUnit = pComp ? Math.round(Number(pComp.HargaJualSesudahPPN || pComp.HargaNormal) || 0) : 0;
+        const compQty = Math.max(1, Number(comp.qty) || 1);
+        return { comp, compQty, normVal: normUnit * compQty };
+      });
+      const totalNormPaket = compWeights.reduce((s, w) => s + w.normVal, 0);
+      let allocatedSum = 0;
+
+      compWeights.forEach((w, idx) => {
+        let allocPaketUnit = 0;
+        if (idx === compWeights.length - 1) {
+          allocPaketUnit = Math.max(0, hargaPaket - allocatedSum);
+        } else {
+          allocPaketUnit = totalNormPaket > 0
+            ? Math.round((w.normVal / totalNormPaket) * hargaPaket)
+            : Math.round(hargaPaket / compWeights.length);
+          allocatedSum += allocPaketUnit;
+        }
+        const hrgComp = Math.round(allocPaketUnit / w.compQty);
         expanded.push({
-          produkId: comp.produkId,
-          kode: comp.kode || '',
-          nama: `${comp.nama} (Paket ${it.nama})`,
-          qtyBeli: (Number(comp.qty) || 1) * (Number(it.qty) || 1),
+          produkId: w.comp.produkId,
+          kode: w.comp.kode || '',
+          nama: `${w.comp.nama} (Paket ${it.nama})`,
+          qtyBeli: w.compQty * (Number(it.qty) || 1),
           qtyRetur: 0,
           harga: hrgComp
         });
@@ -1089,7 +1123,7 @@ function recalcSetoranKasir() {
   const payMethods = getActivePaymentMethods();
 
   const trxList = (DB.Penjualan || []).filter(r =>
-    String(r.Tanggal || '').slice(0, 10) === tgl &&
+    String(r.TanggalFaktur || r.Tanggal || '').slice(0, 10) === tgl &&
     String(r.Shift || 'Shift 1') === shift
   );
 
