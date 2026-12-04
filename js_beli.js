@@ -1,9 +1,10 @@
 /* ============================================================================
-   JS_BELI.JS - INPUT PEMBELIAN MULTI-ITEM (>20 BARANG, PPN, DISKON FAKTUR)
-   & RETUR PEMBELIAN DARI RIWAYAT PEMBELIAN
+   JS_BELI.JS - INPUT PEMBELIAN MULTI-ITEM (>20 BARANG, PPN, DISKON FAKTUR),
+   TERIMA BARANG DARI PO OTOMATIS & RETUR PEMBELIAN DARI RIWAYAT PEMBELIAN
    ============================================================================ */
 let PB_ITEMS = [];
 let EDIT_PB_ID = null;
+let PENDING_RECEIVE_PO_NO = null;
 let RB_ITEMS = [];
 
 /* ============================================================================
@@ -14,15 +15,22 @@ function renderPembelian() {
   const supOpts = (DB.Supplier || []).map(s => `<option value="${s.Nama}">${s.Nama}</option>`).join('');
 
   document.getElementById('mainContent').innerHTML = `
-    ${renderSubTabBar('Daftar Pembelian', list.length, EDIT_PB_ID ? 'Edit Pembelian' : 'Input Pembelian')}
+    ${renderSubTabBar('Daftar Pembelian', list.length, 'Input Pembelian')}
     <div id="tabPanel_form" class="acc-panel trx-screen" style="display:${SUB_TAB === 'form' ? 'block' : 'none'};">
       <div class="trx-layout">
         <!-- KIRI: IDENTITAS FAKTUR & TABEL BARANG (>20 ITEM) -->
         <div class="card">
           <div class="card-header">
-            <div class="card-title">${EDIT_PB_ID ? 'Edit Faktur Pembelian' : 'Input Faktur Pembelian'}</div>
+            <div class="card-title">Input Faktur Pembelian</div>
             <span class="badge badge-blue"><i class="fa-solid fa-layer-group"></i> Support &gt;20 Item Barang</span>
           </div>
+
+          ${PENDING_RECEIVE_PO_NO ? `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#ecfdf5; border:1px solid #6ee7b7; color:#065f46; padding:7px 10px; border-radius:8px; margin-bottom:8px; font-size:12px;">
+              <span><i class="fa-solid fa-truck-ramp-box"></i> Penerimaan otomatis dari <b>${PENDING_RECEIVE_PO_NO}</b> — Status PO akan otomatis berubah menjadi <b>Diterima</b> saat faktur disimpan.</span>
+              <button type="button" class="btn btn-outline btn-sm" style="padding:2px 8px; font-size:11px;" onclick="PENDING_RECEIVE_PO_NO=null; renderPembelian();">Lepas Ref PO</button>
+            </div>
+          ` : ''}
 
           <div class="trx-top-meta">
             <div class="form-grid-12">
@@ -82,7 +90,7 @@ function renderPembelian() {
                 <tr>
                   <th style="width:36px;">No</th>
                   <th>Kode / Nama Produk</th>
-                  <th style="width:80px; text-align:center;">Qty</th>
+                  <th style="width:80px; text-align:center;">Qty (Pcs)</th>
                   <th style="width:125px;">Harga Beli</th>
                   <th style="width:125px;">Subtotal</th>
                   <th style="width:36px;"></th>
@@ -159,7 +167,7 @@ function renderPembelian() {
                 <th>PPN</th>
                 <th>Total Faktur</th>
                 <th>Petugas</th>
-                <th>Aksi</th>
+                <th>Keterangan</th>
               </tr>
             </thead>
             <tbody>
@@ -173,10 +181,7 @@ function renderPembelian() {
                 <td><span class="badge ${r.TermasukPPN === 'Tidak' ? 'badge-amber' : 'badge-blue'}">${r.TermasukPPN === 'Tidak' ? '+PPN ' + rp(r.PPNNominal) : 'Inklusif'}</span></td>
                 <td><b>${rp(r.Total)}</b></td>
                 <td>${r.Petugas || '-'}</td>
-                <td>
-                  <button class="btn btn-warning btn-sm" onclick="editPembelian('${r.ID}')"><i class="fa-solid fa-pen"></i></button>
-                  <button class="btn btn-danger btn-sm" onclick="confirmDelete('Pembelian','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
-                </td>
+                <td>${r.Keterangan || '-'}</td>
               </tr>`).join('') || '<tr><td colspan="10" style="text-align:center;color:var(--muted);">Belum ada data pembelian.</td></tr>'}
             </tbody>
           </table>
@@ -186,6 +191,55 @@ function renderPembelian() {
   `;
   renderPBItemsTable();
   if (SUB_TAB === 'form') setTimeout(() => document.getElementById('pb_scan')?.focus(), 60);
+}
+
+/* --- TERIMA BARANG DARI PO AKTIF -> OTOMATIS ISI INPUT PEMBELIAN --- */
+function openPembelianFromPO(noPO) {
+  const poRows = (DB.PurchaseOrder || []).filter(r => String(r.NoPO) === String(noPO));
+  if (poRows.length === 0) return showAlertModal(`Data PO "${noPO}" tidak ditemukan!`);
+
+  const first = poRows[0];
+  PENDING_RECEIVE_PO_NO = noPO;
+  EDIT_PB_ID = null;
+
+  PB_ITEMS = poRows.map(r => {
+    const p = (DB.Produk || []).find(x => x.ID === r.ProdukID);
+    const qtyBase = Math.max(1, Number(r.QtyOrder) || 1);
+    const hrgBase = Math.max(0, Math.round(Number(r.HargaEstimasi) || (p ? Number(p.HargaBeliSesudahPPN || p.HPP) : 0)));
+    const cleanNama = p ? p.Nama : String(r.ProdukNama || '').replace(/\s*\(Order:.*?\)/i, '');
+    return {
+      produkId: r.ProdukID,
+      kode: p ? p.Kode : '',
+      sku: p ? (p.SKU || '') : '',
+      nama: cleanNama,
+      qty: qtyBase,
+      harga: hrgBase,
+      subtotal: Math.round(qtyBase * hrgBase)
+    };
+  });
+
+  SUB_TAB = 'form';
+  CURRENT_PAGE = 'pembelian';
+  document.querySelectorAll('.nav-item').forEach(el => {
+    el.classList.toggle('active', el.dataset.page === 'pembelian');
+  });
+  renderPembelian();
+
+  const supSel = document.getElementById('pb_Supplier');
+  if (supSel && first.Supplier) {
+    const hasOpt = Array.from(supSel.options).some(o => o.value === first.Supplier);
+    if (!hasOpt) {
+      const opt = document.createElement('option');
+      opt.value = first.Supplier;
+      opt.textContent = first.Supplier;
+      supSel.appendChild(opt);
+    }
+    supSel.value = first.Supplier;
+  }
+  const ketEl = document.getElementById('pb_Keterangan');
+  if (ketEl) ketEl.value = `Penerimaan dari ${noPO}`;
+  recalcPembelianSummary();
+  toast(`Memuat ${PB_ITEMS.length} item dari ${noPO} ke Input Pembelian`);
 }
 
 let SELECTED_PB_PROD = null;
@@ -312,7 +366,6 @@ function recalcPembelianSummary() {
     totalAkhir = Math.round(dppSetelahDiskon + ppnNominal);
     if (document.getElementById('pb_PPNLabel')) document.getElementById('pb_PPNLabel').innerText = 'PPN (+11%)';
   } else {
-    // Harga sudah termasuk PPN (inklusif)
     const dppMurni = Math.round(dppSetelahDiskon / 1.11);
     ppnNominal = Math.max(0, dppSetelahDiskon - dppMurni);
     totalAkhir = dppSetelahDiskon;
@@ -332,40 +385,10 @@ function recalcPembelianSummary() {
 function resetPembelian() {
   PB_ITEMS = [];
   EDIT_PB_ID = null;
+  PENDING_RECEIVE_PO_NO = null;
   SELECTED_PB_PROD = null;
   SUB_TAB = 'form';
   renderPembelian();
-}
-
-function editPembelian(id) {
-  const r = (DB.Pembelian || []).find(x => x.ID === id);
-  if (!r) return;
-  EDIT_PB_ID = r.ID;
-  SUB_TAB = 'form';
-  let items = [];
-  try { items = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
-  if (!items.length && r.ProdukID) {
-    items = [{
-      produkId: r.ProdukID,
-      kode: '',
-      sku: '',
-      nama: r.ProdukNama,
-      qty: Number(r.Qty) || 1,
-      harga: Math.round(Number(r.HargaBeli) || 0),
-      subtotal: Math.round((Number(r.Qty) || 1) * (Number(r.HargaBeli) || 0))
-    }];
-  }
-  PB_ITEMS = items;
-  renderPembelian();
-
-  document.getElementById('pb_NoPembelian').value = r.NoPembelian || '';
-  document.getElementById('pb_Tanggal').value = r.Tanggal || today();
-  document.getElementById('pb_TanggalFaktur').value = r.TanggalFaktur || r.Tanggal || today();
-  document.getElementById('pb_Supplier').value = r.Supplier || '';
-  document.getElementById('pb_TermasukPPN').value = r.TermasukPPN || 'Ya';
-  document.getElementById('pb_DiskonFaktur').value = Math.round(Number(r.DiskonFaktur) || 0);
-  document.getElementById('pb_Keterangan').value = r.Keterangan || '';
-  recalcPembelianSummary();
 }
 
 function savePembelian() {
@@ -379,6 +402,7 @@ function savePembelian() {
   const ringkasanNama = PB_ITEMS.length === 1
     ? PB_ITEMS[0].nama
     : `${PB_ITEMS[0].nama} (+${PB_ITEMS.length - 1} item lainnya)`;
+  const poToComplete = PENDING_RECEIVE_PO_NO;
 
   submitCRUD('Pembelian', {
     ID: EDIT_PB_ID || '',
@@ -398,9 +422,15 @@ function savePembelian() {
     Total: s.totalAkhir,
     Keterangan: document.getElementById('pb_Keterangan')?.value || '',
     ItemsJSON: JSON.stringify(PB_ITEMS)
-  }, () => {
+  }, async () => {
     PB_ITEMS = [];
     EDIT_PB_ID = null;
+    PENDING_RECEIVE_PO_NO = null;
+    if (poToComplete) {
+      const upd = await API.updatePurchaseOrderStatus(poToComplete, 'Diterima');
+      if (upd.success && upd.data) DB = upd.data;
+      toast(`Pembelian tersimpan & ${poToComplete} otomatis berstatus Diterima!`);
+    }
     SUB_TAB = 'list';
     navigate('pembelian', true);
   });
@@ -514,15 +544,12 @@ function renderReturBeli() {
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>No Retur</th><th>Tanggal</th><th>No Pembelian</th><th>Supplier</th><th>Produk Diretur</th><th>Total Qty</th><th>Total Retur</th><th>Alasan</th><th>Aksi</th></tr></thead>
+            <thead><tr><th>No Retur</th><th>Tanggal</th><th>No Pembelian</th><th>Supplier</th><th>Produk Diretur</th><th>Total Qty</th><th>Total Retur</th><th>Alasan</th></tr></thead>
             <tbody>
               ${list.slice().reverse().map(r => `<tr>
                 <td><b>${r.NoReturBeli}</b></td><td>${r.Tanggal}</td><td>${r.NoPembelian || '-'}</td><td>${r.Supplier}</td>
                 <td>${r.ProdukNama}</td><td>${r.Qty}</td><td><b>${rp(r.Total)}</b></td><td>${r.Alasan || '-'}</td>
-                <td>
-                  <button class="btn btn-danger btn-sm" onclick="confirmDelete('ReturPembelian','${r.ID}')"><i class="fa-solid fa-trash"></i></button>
-                </td>
-              </tr>`).join('')}
+              </tr>`).join('') || '<tr><td colspan="8" style="text-align:center;color:var(--muted);">Belum ada data retur pembelian.</td></tr>'}
             </tbody>
           </table>
         </div>
