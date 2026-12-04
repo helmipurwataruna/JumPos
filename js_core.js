@@ -447,12 +447,19 @@ function closeFormTab() {
 }
 
 /* --- AUTH & SESSION --- */
+function updateUserBadge() {
+  const badge = document.getElementById('userBadge');
+  if (badge && USER) {
+    badge.innerText = USER.Nama || USER.Username || 'User';
+  }
+}
+
 function enterApp(userObj) {
   USER = userObj;
   cleanJumPosCloudText();
   document.getElementById('loginView').style.display = 'none';
   document.getElementById('appView').style.display = 'block';
-  document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
+  updateUserBadge();
   renderSidebar();
   refreshAllData();
 }
@@ -497,7 +504,7 @@ async function refreshAllData() {
       const updatedMe = DB.Users.find(u => u.ID === USER.ID);
       if (updatedMe) {
         USER = updatedMe;
-        document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
+        updateUserBadge();
       }
     }
     showLoader(false);
@@ -511,17 +518,21 @@ async function refreshAllData() {
 
 function hasAccess(menuId) {
   if (!USER) return false;
-  if (menuId === 'cek_harga') return true;
-  const role = String(USER.Role || USER.role || '').trim().toLowerCase();
-  const akses = USER.AksesMenu ?? USER.akses_menu ?? '';
-  if (role === 'admin' || role === 'owner' || String(akses).trim().toUpperCase() === 'ALL') {
-    return true;
-  }
-  const allowed = String(akses).split(',').map(s => s.trim());
-  if (menuId === 'kategori' && allowed.includes('produk')) return true;
-  if (menuId === 'setoran_kasir' && allowed.includes('kasir')) return true;
-  if ((menuId === 'setting_stok' || menuId === 'setting_pembayaran') && allowed.includes('printer')) return true;
+  const akses = String(USER.AksesMenu ?? USER.akses_menu ?? '').trim();
+  if (akses.toUpperCase() === 'ALL') return true;
+
+  // Fallback kompatibilitas hanya jika akun lama belum pernah disetting AksesMenu-nya
+  const legacyRole = String(USER.Role || USER.role || '').trim().toLowerCase();
+  if (!akses && (legacyRole === 'admin' || legacyRole === 'owner')) return true;
+
+  const allowed = akses.split(',').map(s => s.trim()).filter(Boolean);
   return allowed.includes(menuId);
+}
+
+function getFirstAllowedMenuId() {
+  const allItems = MENU_CONFIG.flatMap(g => g.items);
+  const first = allItems.find(it => hasAccess(it.id));
+  return first ? first.id : null;
 }
 
 function renderSidebar() {
@@ -540,6 +551,23 @@ function renderSidebar() {
 }
 
 function navigate(pageId, keepSubTab = false) {
+  if (!hasAccess(pageId)) {
+    const fallbackId = getFirstAllowedMenuId();
+    if (!fallbackId) {
+      renderSidebar();
+      document.getElementById('pageTitle').innerText = 'Akses Dibatasi';
+      document.getElementById('mainContent').innerHTML = `
+        <div class="card" style="max-width:480px; margin:20px auto; text-align:center;">
+          <h3 style="margin-bottom:8px;">Belum Ada Fitur yang Diizinkan</h3>
+          <p style="color:var(--muted); font-size:13.5px;">Akun Anda belum memiliki hak akses fitur apa pun. Hubungi Admin untuk mencentang fitur di menu <b>User Akses</b>.</p>
+        </div>
+      `;
+      return;
+    }
+    pageId = fallbackId;
+    keepSubTab = false;
+  }
+
   if (!keepSubTab) {
     SUB_TAB = 'form';
     EDIT_POS_ID = null;
@@ -660,7 +688,7 @@ async function submitCRUD(sheetName, record, onDone) {
       const updatedMe = DB.Users.find(u => u.ID === USER.ID);
       if (updatedMe) {
         USER = updatedMe;
-        document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
+        updateUserBadge();
       }
     }
     toast('Data berhasil disimpan!');
@@ -721,14 +749,14 @@ function renderDashboard() {
     <div class="card">
       <div class="card-header">
         <div class="card-title">Transaksi Penjualan Terbaru</div>
-        <button class="btn btn-primary btn-sm" onclick="navigate('cek_harga')"><i class="fa-solid fa-barcode"></i> Buka Mode Cek Harga Pelanggan</button>
+        ${hasAccess('cek_harga') ? `<button class="btn btn-primary btn-sm" onclick="navigate('cek_harga')"><i class="fa-solid fa-barcode"></i> Buka Mode Cek Harga Pelanggan</button>` : ''}
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Customer</th><th>Metode</th><th>Kasir</th><th>Total</th></tr></thead>
+          <thead><tr><th>No Invoice</th><th>Tgl Faktur</th><th>Shift</th><th>Customer</th><th>Metode</th><th>Kasir</th><th>Total</th></tr></thead>
           <tbody>
             ${(DB.Penjualan || []).slice(-5).reverse().map(r => `
-              <tr><td><b>${r.NoFaktur}</b></td><td>${r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td><td>${r.CustomerNama}</td><td>${r.MetodeBayar || 'Tunai'}</td><td>${r.Kasir}</td><td><b>${rp(r.Total)}</b></td></tr>
+              <tr><td><b>${r.NoFaktur}</b></td><td>${r.TanggalFaktur || r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td><td>${r.CustomerNama}</td><td>${r.MetodeBayar || 'Tunai'}</td><td>${r.Kasir}</td><td><b>${rp(r.Total)}</b></td></tr>
             `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);">Belum ada transaksi penjualan.</td></tr>'}
           </tbody>
         </table>
