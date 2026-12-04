@@ -1,738 +1,431 @@
 /* ============================================================================
-   JS_CORE.JS - STATE, NAVIGASI, SHIFT, INVOICE HARIAN, SCANNER & DASHBOARD
+   JS_API.JS - JEMBATAN DATABASE SUPABASE (JUMPOS)
    ============================================================================ */
-let DB = {};
-let USER = null;
-let CURRENT_PAGE = 'dashboard';
-let SUB_TAB = 'form';
-let POS_CART = [];
-let EDIT_POS_ID = null;
-let SELECTED_POS_ITEM = null;
-let CURRENT_SHIFT = sessionStorage.getItem('jumpos_active_shift') || '';
+const SUPABASE_URL = 'https://qlptfpzigrqrtezawxfo.supabase.co';
+const SUPABASE_ANON_KEY = 'sb_publishable_rRmvmfizu79XJVqJjbc15A_pFFXHNSZ';
+const SESSION_STORAGE_KEY = 'jumpos_logged_user_id';
 
-const STOCK_POLICY_KEY = 'jumpos_stock_sell_policy'; // 'block' | 'warn'
+let sbClient = null;
 
-function getStockSellPolicy() {
-  return localStorage.getItem(STOCK_POLICY_KEY) || 'block';
+function getSB() {
+  if (!sbClient) {
+    if (!window.supabase || !window.supabase.createClient) {
+      throw new Error('SDK Supabase belum termuat. Periksa koneksi internet.');
+    }
+    sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  }
+  return sbClient;
 }
 
-function setStockSellPolicy(policy) {
-  localStorage.setItem(STOCK_POLICY_KEY, policy === 'warn' ? 'warn' : 'block');
-}
-
-const MENU_CONFIG = [
-  { group: 'Utama', items: [
-    { id: 'dashboard', label: 'Dashboard', icon: 'fa-gauge-high' }
-  ]},
-  { group: 'Transaksi', items: [
-    { id: 'kasir', label: 'Kasir Penjualan', icon: 'fa-cart-shopping' },
-    { id: 'retur_jual', label: 'Retur Penjualan', icon: 'fa-rotate-left' },
-    { id: 'pembelian', label: 'Input Pembelian', icon: 'fa-truck-ramp-box' },
-    { id: 'retur_beli', label: 'Retur Pembelian', icon: 'fa-arrow-up-from-bracket' },
-    { id: 'setoran_kasir', label: 'Setoran Kasir', icon: 'fa-cash-register' }
-  ]},
-  { group: 'Master Data', items: [
-    { id: 'kategori', label: 'Kategori Produk', icon: 'fa-layer-group' },
-    { id: 'produk', label: 'Data Produk', icon: 'fa-boxes-stacked' },
-    { id: 'customer', label: 'Data Customer', icon: 'fa-users' },
-    { id: 'supplier', label: 'Data Supplier', icon: 'fa-truck' },
-    { id: 'cek_harga', label: 'Cek Harga Pelanggan', icon: 'fa-barcode' }
-  ]},
-  { group: 'Inventori & PO', items: [
-    { id: 'reset_stock', label: 'Reset Stock', icon: 'fa-eraser' },
-    { id: 'opname', label: 'Stock Opname', icon: 'fa-clipboard-check' },
-    { id: 'revisi', label: 'Revisi Stock', icon: 'fa-sliders' },
-    { id: 'po_pareto', label: 'PO & Analisis Pareto', icon: 'fa-chart-line' }
-  ]},
-  { group: 'Laporan', items: [
-    { id: 'lap_kasir', label: 'Laporan Kasir', icon: 'fa-file-invoice-dollar' },
-    { id: 'lap_penjualan', label: 'Penjualan per Periode', icon: 'fa-calendar-days' },
-    { id: 'lap_barang', label: 'Barang Terjual (Kat/Sup)', icon: 'fa-tags' },
-    { id: 'lap_customer', label: 'Penjualan per Customer', icon: 'fa-user-tag' },
-    { id: 'lap_mutasi', label: 'Mutasi / Kartu Stok', icon: 'fa-arrows-left-right' },
-    { id: 'lap_harga', label: 'Perubahan Harga', icon: 'fa-money-bill-trend-up' },
-    { id: 'lap_logproduk', label: 'Produk Baru / Dihapus', icon: 'fa-clock-rotate-left' },
-    { id: 'lap_nilaistok', label: 'Nilai Stok Barang', icon: 'fa-vault' }
-  ]},
-  { group: 'Pengaturan', items: [
-    { id: 'setting_pembayaran', label: 'Setting Pembayaran', icon: 'fa-credit-card' },
-    { id: 'setting_stok', label: 'Setting Stok & Jual', icon: 'fa-sliders' },
-    { id: 'printer', label: 'Setting Printer', icon: 'fa-print' },
-    { id: 'users', label: 'User Akses', icon: 'fa-user-shield' },
-    { id: 'ganti_password', label: 'Setting Password', icon: 'fa-key' }
-  ]}
-];
-
-const rp = n => 'Rp ' + Math.round(Number(n) || 0).toLocaleString('id-ID');
-const today = () => {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+/* --- PEMETAAN TABEL & KOLOM (APP PascalCase <-> POSTGRES snake_case) --- */
+const TABLE_MAP = {
+  Users:            { table: 'users',             cols: { ID:'id', AuthUID:'auth_uid', Username:'username', Email:'email', Password:'password', Nama:'nama', Role:'role', AksesMenu:'akses_menu' } },
+  Kategori:         { table: 'kategori',          cols: { ID:'id', Kode:'kode', Nama:'nama', Keterangan:'keterangan' } },
+  Produk:           { table: 'produk',            cols: { ID:'id', Kode:'kode', SKU:'sku', Nama:'nama', Tipe:'tipe', Kategori:'kategori', Satuan:'satuan', PakaiPPN:'pakai_ppn', PPNPersen:'ppn_persen', HargaBeliSebelumPPN:'harga_beli_sebelum_ppn', HargaBeliSesudahPPN:'harga_beli_sesudah_ppn', DiskonBeli:'diskon_beli', MarginSetelahDisc:'margin_setelah_disc', DasarMarginSebelumPPN:'dasar_margin_sebelum_ppn', DasarMarginSesudahPPN:'dasar_margin_sesudah_ppn', PatokanMargin:'patokan_margin', MarginRiil:'margin_riil', HargaJualSebelumPPN:'harga_jual_sebelum_ppn', HargaJualSesudahPPN:'harga_jual_sesudah_ppn', HPP:'hpp', HargaNormal:'harga_normal', GrosirJSON:'grosir_json', Stok:'stok' }, jsonCols: ['GrosirJSON'], numCols: ['PPNPersen','HargaBeliSebelumPPN','HargaBeliSesudahPPN','DiskonBeli','MarginSetelahDisc','DasarMarginSebelumPPN','DasarMarginSesudahPPN','MarginRiil','HargaJualSebelumPPN','HargaJualSesudahPPN','HPP','HargaNormal','Stok'] },
+  Promo:            { table: 'promo',             cols: { ID:'id', KodePromo:'kode_promo', NamaPromo:'nama_promo', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaNormal:'harga_normal', HargaPromo:'harga_promo', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['HargaNormal','HargaPromo'] },
+  Bundling:         { table: 'bundling',          cols: { ID:'id', KodeBundling:'kode_bundling', Barcode:'barcode', NamaBundling:'nama_bundling', ItemsJSON:'items_json', TotalNormal:'total_normal', HargaBundling:'harga_bundling', TanggalMulai:'tanggal_mulai', TanggalSelesai:'tanggal_selesai', Status:'status', Keterangan:'keterangan' }, jsonCols: ['ItemsJSON'], dateCols: ['TanggalMulai', 'TanggalSelesai'], numCols: ['TotalNormal','HargaBundling'] },
+  Customer:         { table: 'customer',          cols: { ID:'id', Kode:'kode', Nama:'nama', Kelompok:'kelompok', DiskonPersen:'diskon_persen', Telepon:'telepon', Alamat:'alamat' }, numCols: ['DiskonPersen'] },
+  Supplier:         { table: 'supplier',          cols: { ID:'id', Kode:'kode', Nama:'nama', Kontak:'kontak', Telepon:'telepon', Alamat:'alamat' } },
+  Penjualan:        { table: 'penjualan',         cols: { ID:'id', NoFaktur:'no_faktur', Tanggal:'tanggal', TanggalFaktur:'tanggal_faktur', Shift:'shift', Kasir:'kasir', CustomerID:'customer_id', CustomerNama:'customer_nama', DiskonPersen:'diskon_persen', Subtotal:'subtotal', DiskonNominal:'diskon_nominal', Total:'total', MetodeBayar:'metode_bayar', Bayar:'bayar', Kembali:'kembali', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal', 'TanggalFaktur'], numCols: ['DiskonPersen','Subtotal','DiskonNominal','Total','Bayar','Kembali'] },
+  ReturPenjualan:   { table: 'retur_penjualan',   cols: { ID:'id', NoRetur:'no_retur', Tanggal:'tanggal', NoFaktur:'no_faktur', CustomerNama:'customer_nama', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', Harga:'harga', Total:'total', Alasan:'alasan', Kasir:'kasir', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['Qty','Harga','Total'] },
+  Pembelian:        { table: 'pembelian',         cols: { ID:'id', NoPembelian:'no_pembelian', Tanggal:'tanggal', TanggalFaktur:'tanggal_faktur', Supplier:'supplier', Petugas:'petugas', TermasukPPN:'termasuk_ppn', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', JumlahFaktur:'jumlah_faktur', DiskonFaktur:'diskon_faktur', PPNNominal:'ppn_nominal', Total:'total', Keterangan:'keterangan', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal','TanggalFaktur'], numCols: ['Qty','HargaBeli','JumlahFaktur','DiskonFaktur','PPNNominal','Total'] },
+  ReturPembelian:   { table: 'retur_pembelian',   cols: { ID:'id', NoReturBeli:'no_retur_beli', Tanggal:'tanggal', NoPembelian:'no_pembelian', Supplier:'supplier', Petugas:'petugas', ProdukID:'produk_id', ProdukNama:'produk_nama', Qty:'qty', HargaBeli:'harga_beli', Total:'total', Alasan:'alasan', ItemsJSON:'items_json' }, jsonCols: ['ItemsJSON'], dateCols: ['Tanggal'], numCols: ['Qty','HargaBeli','Total'] },
+  StockOpname:      { table: 'stock_opname',      cols: { ID:'id', NoOpname:'no_opname', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', StokSistem:'stok_sistem', StokFisik:'stok_fisik', Selisih:'selisih', Keterangan:'keterangan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['StokSistem','StokFisik','Selisih'] },
+  RevisiStock:      { table: 'revisi_stock',      cols: { ID:'id', NoRevisi:'no_revisi', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Qty:'qty', Alasan:'alasan', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['Qty'] },
+  PurchaseOrder:    { table: 'purchase_order',    cols: { ID:'id', NoPO:'no_po', Tanggal:'tanggal', Supplier:'supplier', ProdukID:'produk_id', ProdukNama:'produk_nama', QtyOrder:'qty_order', HargaEstimasi:'harga_estimasi', TotalEstimasi:'total_estimasi', KelasPareto:'kelas_pareto', Status:'status' }, dateCols: ['Tanggal'], numCols: ['QtyOrder','HargaEstimasi','TotalEstimasi'] },
+  MutasiStok:       { table: 'mutasi_stok',       cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Jenis:'jenis', Masuk:'masuk', Keluar:'keluar', SaldoAkhir:'saldo_akhir', Referensi:'referensi', Keterangan:'keterangan' }, dateCols: ['Tanggal'], numCols: ['Masuk','Keluar','SaldoAkhir'] },
+  LogHarga:         { table: 'log_harga',         cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', HargaLama:'harga_lama', HargaBaru:'harga_baru', User:'user_nama' }, dateCols: ['Tanggal'], numCols: ['HargaLama','HargaBaru'] },
+  LogProduk:        { table: 'log_produk',        cols: { ID:'id', Tanggal:'tanggal', ProdukID:'produk_id', ProdukNama:'produk_nama', Aksi:'aksi', User:'user_nama', Keterangan:'keterangan' }, dateCols: ['Tanggal'] },
+  SettingPrinter:   { table: 'setting_printer',   cols: { ID:'id', NamaProfile:'nama_profile', NamaToko:'nama_toko', AlamatToko:'alamat_toko', Telepon:'telepon', UkuranKertas:'ukuran_kertas', FooterStruk:'footer_struk', AutoPrint:'auto_print' } },
+  MetodePembayaran: { table: 'metode_pembayaran', cols: { ID:'id', Nama:'nama', Tipe:'tipe', Keterangan:'keterangan', Aktif:'aktif' } },
+  SetoranKasir:     { table: 'setoran_kasir',     cols: { ID:'id', NoSetoran:'no_setoran', Tanggal:'tanggal', Shift:'shift', Kasir:'kasir', ModalAwal:'modal_awal', TotalPenjualan:'total_penjualan', TotalTunai:'total_tunai', TotalNonTunai:'total_nontunai', RincianMetodeJSON:'rincian_metode_json', PengeluaranJSON:'pengeluaran_json', TotalPengeluaran:'total_pengeluaran', KasSeharusnya:'kas_seharusnya', KasFisik:'kas_fisik', Selisih:'selisih', Catatan:'catatan' }, jsonCols: ['RincianMetodeJSON', 'PengeluaranJSON'], dateCols: ['Tanggal'], numCols: ['ModalAwal','TotalPenjualan','TotalTunai','TotalNonTunai','TotalPengeluaran','KasSeharusnya','KasFisik','Selisih'] }
 };
 
-/* --- NOMOR INVOICE HARIAN OTOMATIS (FORMAT: DD/MM/YY/001, BESOK RESET KE 001) --- */
-function getNextDailyInvoiceNo(tglStr) {
-  const tgl = String(tglStr || today()).slice(0, 10);
-  const parts = tgl.split('-');
-  const prefix = parts.length === 3
-    ? `${parts[2]}/${parts[1]}/${parts[0].slice(-2)}/`
-    : '';
-
-  const todayList = (DB.Penjualan || []).filter(r =>
-    String(r.Tanggal || '').slice(0, 10) === tgl ||
-    (prefix && String(r.NoFaktur || '').startsWith(prefix))
-  );
-
-  let maxNum = 0;
-  todayList.forEach(r => {
-    const raw = String(r.NoFaktur || '').trim();
-    const m = raw.match(/(\d+)$/);
-    if (m) {
-      const num = parseInt(m[1], 10);
-      if (num > maxNum) maxNum = num;
+function rowFromDb(sheetName, row) {
+  const cfg = TABLE_MAP[sheetName];
+  const out = {};
+  const jsonCols = cfg.jsonCols || [];
+  for (const [appKey, dbCol] of Object.entries(cfg.cols)) {
+    let val = row[dbCol];
+    if (jsonCols.includes(appKey)) {
+      val = typeof val === 'string' ? val : JSON.stringify(val || []);
+    } else if (val === null || val === undefined) {
+      val = '';
     }
-  });
-  return `${prefix}${String(maxNum + 1).padStart(3, '0')}`;
-}
-
-/* --- MODAL PILIH SHIFT SAAT MASUK KASIR PENJUALAN --- */
-function openShiftPromptModal(onSelected) {
-  let modal = document.getElementById('shiftPromptModal');
-  if (!modal) {
-    modal = document.createElement('div');
-    modal.id = 'shiftPromptModal';
-    document.body.appendChild(modal);
+    out[appKey] = val;
   }
-  const active = CURRENT_SHIFT || 'Shift 1';
-  modal.className = 'shift-modal-backdrop';
-  modal.style.display = 'flex';
-  modal.innerHTML = `
-    <div class="shift-modal-card">
-      <div style="font-size:34px; color:var(--primary); margin-bottom:6px;"><i class="fa-solid fa-clock-rotate-left"></i></div>
-      <h3 style="font-size:18px; color:var(--secondary); margin-bottom:4px;">Pilih Shift Kasir</h3>
-      <p style="font-size:12.5px; color:var(--muted);">Silakan pilih shift kerja sebelum memulai transaksi penjualan:</p>
-      <div class="shift-btn-grid">
-        <button type="button" class="shift-choice-btn ${active === 'Shift 1' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 1')">
-          <i class="fa-solid fa-sun" style="font-size:20px; color:#f59e0b;"></i>
-          <b>Shift 1</b>
-          <span>Pagi (Tekan 1)</span>
-        </button>
-        <button type="button" class="shift-choice-btn ${active === 'Shift 2' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 2')">
-          <i class="fa-solid fa-cloud-sun" style="font-size:20px; color:#2563eb;"></i>
-          <b>Shift 2</b>
-          <span>Siang/Sore (Tekan 2)</span>
-        </button>
-        <button type="button" class="shift-choice-btn ${active === 'Shift 3' ? 'active' : ''}" onclick="confirmShiftChoice('Shift 3')">
-          <i class="fa-solid fa-moon" style="font-size:20px; color:#6366f1;"></i>
-          <b>Shift 3</b>
-          <span>Malam (Tekan 3)</span>
-        </button>
-      </div>
-      <div style="font-size:11.5px; color:var(--muted);">Kasir aktif: <b>${USER ? USER.Nama : '-'}</b> • Tanggal: <b>${today()}</b></div>
-    </div>
-  `;
-  window._onShiftChosenCallback = onSelected;
+  return out;
 }
 
-function confirmShiftChoice(shiftName) {
-  CURRENT_SHIFT = shiftName;
-  sessionStorage.setItem('jumpos_active_shift', shiftName);
-  const modal = document.getElementById('shiftPromptModal');
-  if (modal) modal.style.display = 'none';
-  const badge = document.getElementById('posShiftBadge');
-  if (badge) badge.innerHTML = `<i class="fa-solid fa-clock"></i> ${shiftName}`;
-  toast(`Shift aktif: ${shiftName}`);
-  if (typeof window._onShiftChosenCallback === 'function') {
-    const cb = window._onShiftChosenCallback;
-    window._onShiftChosenCallback = null;
-    cb(shiftName);
+function rowToDb(sheetName, rec) {
+  const cfg = TABLE_MAP[sheetName];
+  const out = {};
+  const jsonCols = cfg.jsonCols || [];
+  const dateCols = cfg.dateCols || [];
+  const numCols = cfg.numCols || [];
+  for (const [appKey, dbCol] of Object.entries(cfg.cols)) {
+    if (rec[appKey] === undefined) continue;
+    let val = rec[appKey];
+    if (jsonCols.includes(appKey)) {
+      val = typeof val === 'string' ? val : JSON.stringify(val || []);
+    } else if (numCols.includes(appKey)) {
+      val = (val === '' || val === null || isNaN(Number(val))) ? 0 : Number(val);
+    } else if (dateCols.includes(appKey)) {
+      val = val ? String(val) : null;
+    } else if (appKey === 'AuthUID' && !val) {
+      val = null;
+    }
+    out[dbCol] = val;
   }
-  setTimeout(() => document.getElementById('pos_scan')?.focus(), 60);
+  return out;
 }
 
-document.addEventListener('keydown', function(e) {
-  const modal = document.getElementById('shiftPromptModal');
-  if (!modal || modal.style.display !== 'flex') return;
-  if (e.key === '1') { e.preventDefault(); confirmShiftChoice('Shift 1'); }
-  else if (e.key === '2') { e.preventDefault(); confirmShiftChoice('Shift 2'); }
-  else if (e.key === '3') { e.preventDefault(); confirmShiftChoice('Shift 3'); }
-  else if (e.key === 'Enter') { e.preventDefault(); confirmShiftChoice(CURRENT_SHIFT || 'Shift 1'); }
-});
-
-function cleanJumPosCloudText() {
-  document.querySelectorAll('.env-badge').forEach(el => {
-    if (/jumpos\s*cloud/i.test(el.textContent || '')) el.remove();
+async function rpcAdjustStock(produkId, delta, tanggal, jenis, referensi, keterangan) {
+  if (!produkId || Number(delta) === 0) return;
+  const sb = getSB();
+  const { error } = await sb.rpc('adjust_product_stock', {
+    p_produk_id: String(produkId),
+    p_delta: Number(delta),
+    p_tanggal: tanggal || new Date().toISOString().split('T')[0],
+    p_jenis: String(jenis || 'Mutasi'),
+    p_referensi: String(referensi || '-'),
+    p_keterangan: String(keterangan || '')
   });
-  const loginView = document.getElementById('loginView');
-  if (loginView) {
-    loginView.querySelectorAll('h1, h2, h3, p, span, div').forEach(el => {
-      if (el.children.length === 0 && /JumPos Cloud/i.test(el.textContent || '')) {
-        el.textContent = el.textContent.replace(/JumPos Cloud/gi, 'JumPos');
+  if (error) throw error;
+}
+
+async function fetchTable(sheetName) {
+  const sb = getSB();
+  const cfg = TABLE_MAP[sheetName];
+  const { data, error } = await sb.from(cfg.table).select('*');
+  if (error) throw error;
+  return (data || []).map(r => rowFromDb(sheetName, r));
+}
+
+const API = {
+  async checkSession() {
+    try {
+      const uid = localStorage.getItem(SESSION_STORAGE_KEY);
+      if (!uid) return null;
+      const sb = getSB();
+      const { data, error } = await sb.from('users').select('*').eq('id', uid).maybeSingle();
+      if (error || !data) {
+        localStorage.removeItem(SESSION_STORAGE_KEY);
+        return null;
       }
-    });
-  }
-}
-
-function showLoader(show, text = 'Memproses data...') {
-  document.getElementById('loaderText').innerText = text;
-  document.getElementById('loader').style.display = show ? 'flex' : 'none';
-}
-
-function toast(msg) {
-  const el = document.getElementById('toast');
-  el.innerText = msg;
-  el.style.display = 'block';
-  setTimeout(() => el.style.display = 'none', 3000);
-}
-
-function showAlertModal(msg, title = 'Perhatian') {
-  const modal = document.getElementById('customDialogModal');
-  document.getElementById('dialogTitle').innerText = title;
-  document.getElementById('dialogMessage').innerText = msg;
-  document.getElementById('dialogActions').innerHTML = `
-    <button type="button" class="btn btn-primary btn-sm" onclick="closeCustomDialog()">OK</button>
-  `;
-  modal.style.display = 'flex';
-}
-
-function showConfirmModal(msg, onConfirm, title = 'Konfirmasi') {
-  const modal = document.getElementById('customDialogModal');
-  document.getElementById('dialogTitle').innerText = title;
-  document.getElementById('dialogMessage').innerText = msg;
-  document.getElementById('dialogActions').innerHTML = `
-    <button type="button" class="btn btn-outline btn-sm" onclick="closeCustomDialog()">Batal</button>
-    <button type="button" class="btn btn-danger btn-sm" id="btnConfirmDialogOk">Ya, Lanjutkan</button>
-  `;
-  document.getElementById('btnConfirmDialogOk').onclick = () => {
-    closeCustomDialog();
-    if (typeof onConfirm === 'function') onConfirm();
-  };
-  modal.style.display = 'flex';
-}
-
-function closeCustomDialog() {
-  document.getElementById('customDialogModal').style.display = 'none';
-}
-
-function toggleSidebar() { document.getElementById('sidebar').classList.toggle('open'); }
-
-function exportTableCSV(tableId, filename) {
-  const table = document.getElementById(tableId);
-  if (!table) return;
-  let csv = [];
-  for (let row of table.rows) {
-    let cols = [];
-    for (let cell of row.cells) {
-      cols.push('"' + cell.innerText.replace(/"/g, '""') + '"');
+      return rowFromDb('Users', data);
+    } catch (e) {
+      return null;
     }
-    csv.push(cols.join(','));
-  }
-  const blob = new Blob([csv.join('\n')], { type: 'text/csv;charset=utf-8;' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = filename + '_' + today() + '.csv';
-  a.click();
-}
+  },
 
-function getLastSupplierForProduct(produkId) {
-  const list = DB.Pembelian || [];
-  for (let i = list.length - 1; i >= 0; i--) {
-    if (String(list[i].ProdukID) === String(produkId) && String(list[i].Supplier || '').trim() !== '') {
-      return String(list[i].Supplier).trim();
-    }
-    let items = [];
-    try { items = JSON.parse(list[i].ItemsJSON || '[]'); } catch (e) {}
-    if (items.some(it => String(it.produkId) === String(produkId)) && String(list[i].Supplier || '').trim() !== '') {
-      return String(list[i].Supplier).trim();
-    }
-  }
-  return '';
-}
+  async login(identifier, password) {
+    try {
+      const sb = getSB();
+      const key = String(identifier || '').trim().toLowerCase();
+      const pass = String(password || '');
+      if (!key || !pass) return { success: false, message: 'Username dan password wajib diisi.' };
 
-function refreshGlobalProdDatalist() {
-  const dl = document.getElementById('globalProdDatalist');
-  if (dl) {
-    const prodOpts = (DB.Produk || []).map(p => {
-      const skuText = p.SKU ? ` | SKU: ${p.SKU}` : '';
-      return `<option value="${p.SKU || p.Kode}">${p.Kode}${skuText} - ${p.Nama} (${rp(p.HargaJualSesudahPPN || p.HargaNormal)})</option>`;
-    });
-    const bndOpts = (DB.Bundling || []).filter(b => b.Status === 'Aktif').map(b => {
-      const codeVal = b.Barcode || b.KodeBundling;
-      return `<option value="${codeVal}">[BUNDLING] ${b.KodeBundling} - ${b.NamaBundling} (${rp(b.HargaBundling)})</option>`;
-    });
-    dl.innerHTML = prodOpts.concat(bndOpts).join('');
-  }
+      const { data, error } = await sb.from('users').select('*');
+      if (error) return { success: false, message: error.message };
 
-  let custDl = document.getElementById('globalCustDatalist');
-  if (!custDl) {
-    custDl = document.createElement('datalist');
-    custDl.id = 'globalCustDatalist';
-    document.body.appendChild(custDl);
-  }
-  custDl.innerHTML = (DB.Customer || []).map(c => {
-    const disc = typeof getGroupDiscount === 'function' ? getGroupDiscount(c.Kelompok) : (Number(c.DiskonPersen) || 0);
-    return `<option value="${c.Kode}">${c.Kode} - ${c.Nama} (${c.Kelompok} ${disc}%)</option>`;
-  }).join('');
-}
+      const found = (data || []).find(u =>
+        String(u.username || '').trim().toLowerCase() === key ||
+        (u.email && String(u.email).trim().toLowerCase() === key)
+      );
 
-function findCustomerByCodeOrName(rawInput) {
-  const q = String(rawInput || '').trim();
-  if (!q) return null;
-  const ql = q.toLowerCase();
-  const list = DB.Customer || [];
-  let found = list.find(c => c.Kode && String(c.Kode).trim().toLowerCase() === ql);
-  if (found) return found;
-  found = list.find(c => c.Nama && String(c.Nama).trim().toLowerCase() === ql);
-  if (found) return found;
-  found = list.find(c => c.Telepon && String(c.Telepon).trim().toLowerCase() === ql);
-  if (found) return found;
-  const partials = list.filter(c =>
-    (c.Kode && String(c.Kode).toLowerCase().includes(ql)) ||
-    (c.Nama && String(c.Nama).toLowerCase().includes(ql))
-  );
-  return partials.length === 1 ? partials[0] : null;
-}
-
-function findProductByCodeOrBarcode(rawInput) {
-  const q = String(rawInput || '').trim();
-  if (!q) return null;
-  const ql = q.toLowerCase();
-  const prods = DB.Produk || [];
-
-  let found = prods.find(p => p.SKU && String(p.SKU).trim().toLowerCase() === ql);
-  if (found) return found;
-  found = prods.find(p => p.Kode && String(p.Kode).trim().toLowerCase() === ql);
-  if (found) return found;
-  found = prods.find(p => {
-    let gList = [];
-    try { gList = JSON.parse(p.GrosirJSON || '[]'); } catch (e) {}
-    return gList.some(g => g.barcode && String(g.barcode).trim().toLowerCase() === ql);
-  });
-  if (found) return found;
-  found = prods.find(p => p.Nama && String(p.Nama).trim().toLowerCase() === ql);
-  if (found) return found;
-
-  const partials = prods.filter(p =>
-    (p.SKU && String(p.SKU).toLowerCase().includes(ql)) ||
-    (p.Kode && String(p.Kode).toLowerCase().includes(ql)) ||
-    (p.Nama && String(p.Nama).toLowerCase().includes(ql))
-  );
-  return partials.length === 1 ? partials[0] : null;
-}
-
-function findBundlingByCodeOrBarcode(rawInput) {
-  const q = String(rawInput || '').trim();
-  if (!q) return null;
-  const ql = q.toLowerCase();
-  const tgl = today();
-  const validList = (DB.Bundling || []).filter(b => {
-    if (b.Status !== 'Aktif') return false;
-    if (b.TanggalMulai && tgl < b.TanggalMulai) return false;
-    if (b.TanggalSelesai && tgl > b.TanggalSelesai) return false;
-    return true;
-  });
-
-  let found = validList.find(b => b.Barcode && String(b.Barcode).trim().toLowerCase() === ql);
-  if (found) return found;
-  found = validList.find(b => b.KodeBundling && String(b.KodeBundling).trim().toLowerCase() === ql);
-  if (found) return found;
-  return validList.find(b => b.NamaBundling && String(b.NamaBundling).trim().toLowerCase() === ql) || null;
-}
-
-function renderFormProductCells(prefix, prodOpts, focusTargetId, extraCallbackName = '') {
-  return `
-    <td class="td-wide">
-      <input id="${prefix}_scan" list="globalProdDatalist" class="form-control scan-input"
-        placeholder="Scan Barcode / Kode / SKU..."
-        onkeydown="handleGenericScanKey(event, '${prefix}', '${focusTargetId}', '${extraCallbackName}')"
-        onchange="handleGenericScanChange('${prefix}', '${focusTargetId}', '${extraCallbackName}')">
-    </td>
-    <td class="td-wide">
-      <select id="${prefix}_ProdukID" class="form-control" onchange="syncScanFromSelect('${prefix}', '${extraCallbackName}')">
-        ${prodOpts}
-      </select>
-    </td>
-  `;
-}
-
-function handleGenericScanKey(e, prefix, focusTargetId, extraCallbackName) {
-  if (e.key !== 'Enter') return;
-  e.preventDefault();
-  const input = document.getElementById(prefix + '_scan');
-  const p = findProductByCodeOrBarcode(input.value);
-  if (!p) {
-    toast('Barcode / Kode produk tidak ditemukan!');
-    input.select();
-    return;
-  }
-  applyScannedProductToForm(p, prefix, focusTargetId, extraCallbackName);
-}
-
-function handleGenericScanChange(prefix, focusTargetId, extraCallbackName) {
-  const input = document.getElementById(prefix + '_scan');
-  if (!input || !input.value.trim()) return;
-  const p = findProductByCodeOrBarcode(input.value);
-  if (p) applyScannedProductToForm(p, prefix, focusTargetId, extraCallbackName);
-}
-
-function applyScannedProductToForm(p, prefix, focusTargetId, extraCallbackName) {
-  const sel = document.getElementById(prefix + '_ProdukID');
-  const scanEl = document.getElementById(prefix + '_scan');
-  if (sel) sel.value = p.ID;
-  if (scanEl) scanEl.value = p.SKU || p.Kode || '';
-  if (extraCallbackName && typeof window[extraCallbackName] === 'function') {
-    window[extraCallbackName](p);
-  }
-  toast(`${p.Nama} (${p.SKU || p.Kode})`);
-  const target = document.getElementById(focusTargetId);
-  if (target) {
-    target.focus();
-    if (typeof target.select === 'function') target.select();
-  }
-}
-
-function syncScanFromSelect(prefix, extraCallbackName) {
-  const sel = document.getElementById(prefix + '_ProdukID');
-  const scanEl = document.getElementById(prefix + '_scan');
-  const p = (DB.Produk || []).find(x => x.ID === sel?.value);
-  if (p) {
-    if (scanEl) scanEl.value = p.SKU || p.Kode || '';
-    if (extraCallbackName && typeof window[extraCallbackName] === 'function') {
-      window[extraCallbackName](p);
-    }
-  }
-}
-
-/* --- UNIFIED TAB BAR (SERAGAM DI SEMUA MENU) --- */
-function renderSubTabBar(listTitle, count = 0, formTitle = 'Input Data') {
-  return `
-    <div class="prod-tabs-bar">
-      <button type="button" id="tabBtn_list" class="prod-tab-btn ${SUB_TAB === 'list' ? 'active' : ''}" onclick="switchSubTab('list')">
-        <i class="fa-solid fa-list"></i>
-        <span>${listTitle}</span>
-        <span class="badge ${SUB_TAB === 'list' ? 'badge-amber' : 'badge-blue'}">${count}</span>
-      </button>
-      <button type="button" id="tabBtn_form" class="prod-tab-btn ${SUB_TAB === 'form' ? 'active' : ''}" onclick="switchSubTab('form')">
-        <i class="fa-solid fa-pen-to-square"></i>
-        <span id="tabFormLabel">${formTitle}</span>
-      </button>
-    </div>
-  `;
-}
-
-function switchSubTab(tab, isEdit = false) {
-  SUB_TAB = tab;
-  const btnList = document.getElementById('tabBtn_list');
-  const btnForm = document.getElementById('tabBtn_form');
-  const panList = document.getElementById('tabPanel_list');
-  const panForm = document.getElementById('tabPanel_form');
-  const lbl = document.getElementById('tabFormLabel');
-  if (btnList && btnForm && panList && panForm) {
-    btnList.classList.toggle('active', tab === 'list');
-    btnForm.classList.toggle('active', tab === 'form');
-    panList.style.display = tab === 'list' ? 'block' : 'none';
-    panForm.style.display = tab === 'form' ? 'block' : 'none';
-    if (lbl) lbl.innerText = isEdit ? 'Edit Data' : 'Input Data';
-  }
-}
-
-function closeFormTab() {
-  EDIT_POS_ID = null;
-  POS_CART = [];
-  SELECTED_POS_ITEM = null;
-  SUB_TAB = 'list';
-  navigate(CURRENT_PAGE, true);
-}
-
-/* --- AUTH & SESSION --- */
-function enterApp(userObj) {
-  USER = userObj;
-  cleanJumPosCloudText();
-  document.getElementById('loginView').style.display = 'none';
-  document.getElementById('appView').style.display = 'block';
-  document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
-  renderSidebar();
-  refreshAllData();
-}
-
-async function handleLogin(e) {
-  e.preventDefault();
-  showLoader(true, 'Memverifikasi akun database...');
-  const email = document.getElementById('loginEmail').value;
-  const pass = document.getElementById('loginPass').value;
-  const res = await API.login(email, pass);
-  if (res.success) {
-    enterApp(res.user);
-  } else {
-    showLoader(false);
-    showAlertModal(res.message, 'Login Gagal');
-  }
-}
-
-async function logout() {
-  await API.logout();
-  USER = null;
-  if (typeof closeCekHarga === 'function') closeCekHarga(true);
-  document.getElementById('appView').style.display = 'none';
-  document.getElementById('loginView').style.display = 'flex';
-  document.getElementById('loginPass').value = '';
-}
-
-window.addEventListener('DOMContentLoaded', async () => {
-  cleanJumPosCloudText();
-  showLoader(true, 'Memeriksa sesi login...');
-  const activeUser = await API.checkSession();
-  showLoader(false);
-  if (activeUser) enterApp(activeUser);
-});
-
-async function refreshAllData() {
-  showLoader(true, 'Sinkronisasi data...');
-  try {
-    DB = await API.getAllData();
-    refreshGlobalProdDatalist();
-    if (USER && DB.Users) {
-      const updatedMe = DB.Users.find(u => u.ID === USER.ID);
-      if (updatedMe) {
-        USER = updatedMe;
-        document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
+      if (!found || String(found.password || '') !== pass) {
+        return { success: false, message: 'Username/Email atau Password salah!' };
       }
+
+      const user = rowFromDb('Users', found);
+      localStorage.setItem(SESSION_STORAGE_KEY, user.ID);
+      return { success: true, user };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal terhubung ke database JumPos.' };
     }
-    showLoader(false);
-    navigate(CURRENT_PAGE, true);
-    toast('Data tersinkronisasi');
-  } catch (err) {
-    showLoader(false);
-    showAlertModal('Gagal menarik data: ' + (err.message || err), 'Koneksi Error');
-  }
-}
+  },
 
-function hasAccess(menuId) {
-  if (!USER) return false;
-  if (menuId === 'cek_harga') return true;
-  const role = String(USER.Role || USER.role || '').trim().toLowerCase();
-  const akses = USER.AksesMenu ?? USER.akses_menu ?? '';
-  if (role === 'admin' || role === 'owner' || String(akses).trim().toUpperCase() === 'ALL') {
-    return true;
-  }
-  const allowed = String(akses).split(',').map(s => s.trim());
-  if (menuId === 'kategori' && allowed.includes('produk')) return true;
-  if (menuId === 'setoran_kasir' && allowed.includes('kasir')) return true;
-  if ((menuId === 'setting_stok' || menuId === 'setting_pembayaran') && allowed.includes('printer')) return true;
-  return allowed.includes(menuId);
-}
+  async logout() {
+    localStorage.removeItem(SESSION_STORAGE_KEY);
+  },
 
-function renderSidebar() {
-  let html = '';
-  MENU_CONFIG.forEach(g => {
-    const allowed = g.items.filter(it => hasAccess(it.id));
-    if (allowed.length === 0) return;
-    html += `<div class="nav-group">${g.group}</div>`;
-    allowed.forEach(it => {
-      html += `<div class="nav-item ${CURRENT_PAGE === it.id ? 'active' : ''}" onclick="navigate('${it.id}')">
-        <i class="fa-solid ${it.icon}"></i> <span>${it.label}</span>
-      </div>`;
-    });
-  });
-  document.getElementById('sidebarMenu').innerHTML = html;
-}
+  async changePassword(userKey, oldPass, newPass) {
+    try {
+      const sb = getSB();
+      const uid = localStorage.getItem(SESSION_STORAGE_KEY);
+      const { data, error } = await sb.from('users').select('*');
+      if (error) return { success: false, message: error.message };
 
-function navigate(pageId, keepSubTab = false) {
-  if (!keepSubTab) {
-    SUB_TAB = 'form';
-    EDIT_POS_ID = null;
-    POS_CART = [];
-    SELECTED_POS_ITEM = null;
-    if (pageId === 'produk' && typeof PROD_TAB !== 'undefined') PROD_TAB = 'form';
-    if (pageId === 'customer' && typeof CUST_TAB !== 'undefined') CUST_TAB = 'form';
-  }
-  if (pageId !== 'cek_harga' && typeof closeCekHarga === 'function') {
-    closeCekHarga(true);
-  }
-  CURRENT_PAGE = pageId;
-  document.getElementById('sidebar').classList.remove('open');
-  renderSidebar();
-  refreshGlobalProdDatalist();
-  const item = MENU_CONFIG.flatMap(g => g.items).find(i => i.id === pageId);
-  document.getElementById('pageTitle').innerText = item ? item.label : 'Dashboard';
+      const targetKey = String(userKey || '').trim().toLowerCase();
+      const found = (data || []).find(u =>
+        (uid && u.id === uid) ||
+        String(u.id || '').toLowerCase() === targetKey ||
+        String(u.username || '').toLowerCase() === targetKey ||
+        String(u.email || '').toLowerCase() === targetKey
+      );
 
-  const pages = {
-    dashboard: renderDashboard,
-    kategori: renderKategori,
-    produk: renderProduk,
-    customer: renderCustomer,
-    supplier: renderSupplier,
-    cek_harga: renderCekHarga,
-    kasir: renderKasir,
-    retur_jual: renderReturJual,
-    pembelian: renderPembelian,
-    retur_beli: renderReturBeli,
-    setoran_kasir: renderSetoranKasir,
-    reset_stock: renderResetStock,
-    opname: renderOpname,
-    revisi: renderRevisi,
-    po_pareto: renderPOPareto,
-    lap_kasir: renderLapKasir,
-    lap_penjualan: renderLapPenjualan,
-    lap_barang: renderLapBarang,
-    lap_customer: renderLapCustomer,
-    lap_mutasi: renderLapMutasi,
-    lap_harga: renderLapHarga,
-    lap_logproduk: renderLapLogProduk,
-    lap_nilaistok: renderLapNilaiStok,
-    setting_pembayaran: renderSettingPembayaran,
-    setting_stok: renderSettingStok,
-    printer: renderPrinter,
-    users: renderUsers,
-    ganti_password: renderGantiPassword
-  };
-  if (pages[pageId]) pages[pageId]();
-
-  if (pageId === 'kasir' && !keepSubTab && !EDIT_POS_ID) {
-    openShiftPromptModal();
-  }
-}
-
-/* --- SETTING ATURAN PENJUALAN STOK <= 0 --- */
-function renderSettingStok() {
-  const policy = getStockSellPolicy();
-  document.getElementById('mainContent').innerHTML = `
-    <div class="card" style="max-width:720px;">
-      <div class="card-header">
-        <div class="card-title"><i class="fa-solid fa-sliders"></i> Setting Penjualan & Kontrol Stok</div>
-      </div>
-      <p style="color:var(--muted); margin-bottom:16px; line-height:1.6;">
-        Atur perilaku kasir saat produk bertipe <b>Barang</b> memiliki stok <b>0 / minus</b> atau jumlah beli melebihi sisa stok di sistem.
-      </p>
-      <div style="display:flex; flex-direction:column; gap:12px;">
-        <label class="policy-option-card ${policy === 'block' ? 'active' : ''}" onclick="selectStockPolicyRadio('block')">
-          <input type="radio" name="stockPolicy" id="pol_block" value="block" ${policy === 'block' ? 'checked' : ''}>
-          <div>
-            <div style="font-weight:700; font-size:14px; color:var(--secondary);">1. Jangan jual jika stok &le; 0 (Blokir Otomatis)</div>
-            <div style="font-size:12.5px; color:var(--muted); margin-top:3px;">
-              Kasir tidak dapat menambahkan barang ke keranjang atau menyelesaikan transaksi jika stok barang 0 atau kurang dari qty yang dibeli.
-            </div>
-          </div>
-        </label>
-
-        <label class="policy-option-card ${policy === 'warn' ? 'active' : ''}" onclick="selectStockPolicyRadio('warn')">
-          <input type="radio" name="stockPolicy" id="pol_warn" value="warn" ${policy === 'warn' ? 'checked' : ''}>
-          <div>
-            <div style="font-weight:700; font-size:14px; color:var(--secondary);">2. Bisa jual jika stok &le; 0 dengan peringatan</div>
-            <div style="font-size:12.5px; color:var(--muted); margin-top:3px;">
-              Transaksi tetap diperbolehkan (stok akan menjadi minus), namun kasir mendapat peringatan visual di keranjang serta konfirmasi sebelum cetak struk.
-            </div>
-          </div>
-        </label>
-      </div>
-      <div class="form-actions" style="margin-top:18px;">
-        <button type="button" class="btn btn-primary" onclick="saveSettingStok()"><i class="fa-solid fa-save"></i> Simpan Pengaturan</button>
-      </div>
-    </div>
-  `;
-}
-
-function selectStockPolicyRadio(val) {
-  const el = document.getElementById('pol_' + val);
-  if (el) el.checked = true;
-  document.querySelectorAll('.policy-option-card').forEach(c => c.classList.remove('active'));
-  el?.closest('.policy-option-card')?.classList.add('active');
-}
-
-function saveSettingStok() {
-  const isWarn = document.getElementById('pol_warn')?.checked;
-  const val = isWarn ? 'warn' : 'block';
-  setStockSellPolicy(val);
-  toast(val === 'block' ? 'Pengaturan disimpan: Blokir penjualan jika stok <= 0' : 'Pengaturan disimpan: Izinkan jual dengan peringatan');
-  renderSettingStok();
-}
-
-async function submitCRUD(sheetName, record, onDone) {
-  showLoader(true, 'Menyimpan data...');
-  const res = await API.saveRecord(sheetName, record, USER.Nama);
-  showLoader(false);
-  if (res.success) {
-    DB = res.data;
-    refreshGlobalProdDatalist();
-    if (USER && DB.Users) {
-      const updatedMe = DB.Users.find(u => u.ID === USER.ID);
-      if (updatedMe) {
-        USER = updatedMe;
-        document.getElementById('userBadge').innerText = `${USER.Nama} (${USER.Role})`;
+      if (!found) return { success: false, message: 'Akun user tidak ditemukan.' };
+      if (String(found.password || '') !== String(oldPass || '')) {
+        return { success: false, message: 'Password lama tidak sesuai!' };
       }
+
+      const { error: updErr } = await sb.from('users').update({ password: String(newPass) }).eq('id', found.id);
+      if (updErr) return { success: false, message: updErr.message };
+      return { success: true, message: 'Password berhasil diperbarui!' };
+    } catch (e) {
+      return { success: false, message: e.message };
     }
-    toast('Data berhasil disimpan!');
-    if (onDone) {
-      onDone(res);
-    } else {
-      SUB_TAB = 'list';
-      navigate(CURRENT_PAGE, true);
+  },
+
+  async getAllData() {
+    const names = Object.keys(TABLE_MAP);
+    const results = await Promise.all(names.map(n => fetchTable(n)));
+    const dbObj = {};
+    names.forEach((n, i) => { dbObj[n] = results[i]; });
+    return dbObj;
+  },
+
+  async saveRecord(sheetName, record, userName) {
+    try {
+      const sb = getSB();
+      const cfg = TABLE_MAP[sheetName];
+      const tglNow = new Date().toISOString().split('T')[0];
+
+      let oldRec = null;
+      if (record.ID) {
+        const { data: oldRow } = await sb.from(cfg.table).select('*').eq('id', record.ID).maybeSingle();
+        if (oldRow) oldRec = rowFromDb(sheetName, oldRow);
+      } else {
+        record.ID = sheetName.slice(0, 3).toUpperCase() + '-' + Date.now();
+      }
+
+      if (sheetName === 'Users') {
+        const { data: allUsers } = await sb.from('users').select('id, username');
+        const uname = String(record.Username || '').trim().toLowerCase();
+        const dup = (allUsers || []).find(u => u.id !== record.ID && String(u.username || '').trim().toLowerCase() === uname);
+        if (dup) {
+          return { success: false, message: `Username "${record.Username}" sudah dipakai user lain!` };
+        }
+        if (oldRec && !record.Password) {
+          record.Password = oldRec.Password;
+        }
+        if (!record.Role) {
+          record.Role = oldRec?.Role || 'User';
+        }
+      }
+
+      if (sheetName === 'Produk') {
+        record.Stok = oldRec ? (Number(oldRec.Stok) || 0) : 0;
+      }
+      if (sheetName === 'StockOpname') {
+        record.Selisih = (Number(record.StokFisik) || 0) - (Number(record.StokSistem) || 0);
+      }
+      if (sheetName === 'Penjualan') {
+        // Edit penjualan tidak mengubah Tanggal (tanggal input), tapi bisa mengubah TanggalFaktur
+        if (oldRec && oldRec.Tanggal) {
+          record.Tanggal = oldRec.Tanggal;
+        } else if (!record.Tanggal) {
+          record.Tanggal = tglNow;
+        }
+        if (!record.TanggalFaktur) {
+          record.TanggalFaktur = record.Tanggal;
+        }
+      }
+
+      const payload = rowToDb(sheetName, record);
+      const { error } = await sb.from(cfg.table).upsert(payload, { onConflict: 'id' });
+      if (error) throw error;
+
+      // Efek samping log & mutasi stok atomik
+      if (sheetName === 'Produk') {
+        if (!oldRec) {
+          await sb.from('log_produk').insert({
+            id: 'LPR-' + Date.now(), tanggal: tglNow, produk_id: record.ID, produk_nama: record.Nama,
+            aksi: 'BARU', user_nama: userName || 'System',
+            keterangan: 'Kode: ' + record.Kode + (record.SKU ? ' | SKU: ' + record.SKU : '')
+          });
+        } else if (Number(oldRec.HargaNormal) !== Number(record.HargaNormal)) {
+          await sb.from('log_harga').insert({
+            id: 'LHG-' + Date.now(), tanggal: tglNow, produk_id: record.ID, produk_nama: record.Nama,
+            harga_lama: Number(oldRec.HargaNormal), harga_baru: Number(record.HargaNormal), user_nama: userName || 'System'
+          });
+        }
+      } else if (sheetName === 'Penjualan') {
+        const tglFaktur = record.TanggalFaktur || record.Tanggal;
+        if (oldRec) {
+          let oldItems = [];
+          try { oldItems = JSON.parse(oldRec.ItemsJSON || '[]'); } catch (e) {}
+          for (const it of oldItems) {
+            if (it.isBundling && Array.isArray(it.bundleItems)) {
+              for (const comp of it.bundleItems) {
+                await rpcAdjustStock(comp.produkId, Number(comp.qty) * Number(it.qty), tglFaktur, 'Revisi Penjualan', oldRec.NoFaktur, 'Batal bundling edit faktur');
+              }
+            } else {
+              await rpcAdjustStock(it.produkId, Number(it.qty), tglFaktur, 'Revisi Penjualan', oldRec.NoFaktur, 'Batal item edit faktur');
+            }
+          }
+        }
+        let newItems = [];
+        try { newItems = JSON.parse(record.ItemsJSON || '[]'); } catch (e) {}
+        for (const it of newItems) {
+          if (it.isBundling && Array.isArray(it.bundleItems)) {
+            for (const comp of it.bundleItems) {
+              await rpcAdjustStock(comp.produkId, -(Number(comp.qty) * Number(it.qty)), tglFaktur, 'Penjualan Bundling', record.NoFaktur, 'Paket: ' + it.nama);
+            }
+          } else {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), tglFaktur, 'Penjualan', record.NoFaktur, 'Customer: ' + record.CustomerNama);
+          }
+        }
+      } else if (sheetName === 'ReturPenjualan') {
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Edit Retur Jual', oldRec.NoRetur, 'Koreksi edit retur');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Retur Penjualan', record.NoRetur, record.Alasan);
+        }
+      } else if (sheetName === 'Pembelian') {
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Edit Pembelian', oldRec.NoPembelian, 'Koreksi edit pembelian');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Pembelian', record.NoPembelian, 'Supplier: ' + record.Supplier);
+        }
+      } else if (sheetName === 'ReturPembelian') {
+        const parseItems = r => {
+          let arr = []; try { arr = JSON.parse(r.ItemsJSON || '[]'); } catch (e) {}
+          return arr.length ? arr : (r.ProdukID ? [{ produkId: r.ProdukID, qty: r.Qty }] : []);
+        };
+        if (oldRec) {
+          for (const it of parseItems(oldRec)) {
+            await rpcAdjustStock(it.produkId, Number(it.qty), record.Tanggal, 'Edit Retur Beli', oldRec.NoReturBeli, 'Koreksi edit retur beli');
+          }
+        }
+        for (const it of parseItems(record)) {
+          await rpcAdjustStock(it.produkId, -Number(it.qty), record.Tanggal, 'Retur Pembelian', record.NoReturBeli, record.Alasan);
+        }
+      } else if (sheetName === 'StockOpname') {
+        const delta = oldRec ? (Number(record.Selisih) - Number(oldRec.Selisih)) : Number(record.Selisih);
+        await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Stock Opname', record.NoOpname, record.Keterangan);
+      } else if (sheetName === 'RevisiStock') {
+        if (oldRec) {
+          const oldDelta = oldRec.Jenis === 'Penambahan' ? -Number(oldRec.Qty) : Number(oldRec.Qty);
+          await rpcAdjustStock(oldRec.ProdukID, oldDelta, record.Tanggal, 'Edit Revisi Stok', oldRec.NoRevisi, 'Koreksi edit revisi');
+        }
+        const delta = record.Jenis === 'Penambahan' ? Number(record.Qty) : -Number(record.Qty);
+        await rpcAdjustStock(record.ProdukID, delta, record.Tanggal, 'Revisi Stock (' + record.Jenis + ')', record.NoRevisi, record.Alasan);
+      } else if (sheetName === 'PurchaseOrder') {
+        if (record.Status === 'Diterima' && (!oldRec || oldRec.Status !== 'Diterima')) {
+          await rpcAdjustStock(record.ProdukID, Number(record.QtyOrder), record.Tanggal, 'Penerimaan PO', record.NoPO, 'Supplier: ' + record.Supplier);
+        }
+      }
+
+      const freshDB = await this.getAllData();
+      return { success: true, id: record.ID, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal menyimpan ke Supabase.' };
     }
-  } else {
-    showAlertModal('Gagal menyimpan: ' + res.message, 'Error');
+  },
+
+  async deleteRecord(sheetName, id, userName) {
+    try {
+      const sb = getSB();
+      const cfg = TABLE_MAP[sheetName];
+      const tglNow = new Date().toISOString().split('T')[0];
+
+      const { data: oldRow } = await sb.from(cfg.table).select('*').eq('id', id).maybeSingle();
+      if (!oldRow) return { success: false, message: 'Data tidak ditemukan.' };
+      const rec = rowFromDb(sheetName, oldRow);
+
+      if (sheetName === 'Produk') {
+        await sb.from('log_produk').insert({
+          id: 'LPR-' + Date.now(), tanggal: tglNow, produk_id: rec.ID, produk_nama: rec.Nama,
+          aksi: 'HAPUS', user_nama: userName || 'System', keterangan: 'Produk dihapus dari master'
+        });
+      } else if (sheetName === 'Penjualan') {
+        let items = [];
+        try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        for (const it of items) {
+          if (it.isBundling && Array.isArray(it.bundleItems)) {
+            for (const comp of it.bundleItems) {
+              await rpcAdjustStock(comp.produkId, Number(comp.qty) * Number(it.qty), tglNow, 'Hapus Penjualan', rec.NoFaktur, 'Faktur bundling dihapus');
+            }
+          } else {
+            await rpcAdjustStock(it.produkId, Number(it.qty), tglNow, 'Hapus Penjualan', rec.NoFaktur, 'Faktur dihapus');
+          }
+        }
+      } else if (sheetName === 'ReturPenjualan') {
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, -Number(it.qty), tglNow, 'Hapus Retur Jual', rec.NoRetur, 'Retur dihapus');
+      } else if (sheetName === 'Pembelian') {
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, -Number(it.qty), tglNow, 'Hapus Pembelian', rec.NoPembelian, 'Pembelian dihapus');
+      } else if (sheetName === 'ReturPembelian') {
+        let items = []; try { items = JSON.parse(rec.ItemsJSON || '[]'); } catch (e) {}
+        if (!items.length && rec.ProdukID) items = [{ produkId: rec.ProdukID, qty: rec.Qty }];
+        for (const it of items) await rpcAdjustStock(it.produkId, Number(it.qty), tglNow, 'Hapus Retur Beli', rec.NoReturBeli, 'Retur beli dihapus');
+      } else if (sheetName === 'RevisiStock') {
+        const revDelta = rec.Jenis === 'Penambahan' ? -Number(rec.Qty) : Number(rec.Qty);
+        await rpcAdjustStock(rec.ProdukID, revDelta, tglNow, 'Hapus Revisi Stok', rec.NoRevisi, 'Revisi dihapus');
+      }
+
+      const { error } = await sb.from(cfg.table).delete().eq('id', id);
+      if (error) throw error;
+
+      const freshDB = await this.getAllData();
+      return { success: true, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal menghapus data.' };
+    }
+  },
+
+  async resetStockBulk(items, tanggal, alasan, userName) {
+    try {
+      const sb = getSB();
+      const batchNo = 'RST-' + Date.now().toString().slice(-6);
+      const tgl = tanggal || new Date().toISOString().split('T')[0];
+      const ket = '[RESET STOCK] ' + (alasan || 'Reset stok menjadi 0');
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        const stokLama = Number(it.stok) || 0;
+        if (stokLama === 0) continue;
+        const delta = -stokLama;
+        const opId = 'RST-' + Date.now() + '-' + i;
+
+        await sb.from('stock_opname').insert({
+          id: opId,
+          no_opname: batchNo,
+          tanggal: tgl,
+          produk_id: it.id,
+          produk_nama: it.nama,
+          stok_sistem: stokLama,
+          stok_fisik: 0,
+          selisih: delta,
+          keterangan: ket,
+          user_nama: userName || 'System'
+        });
+        await rpcAdjustStock(it.id, delta, tgl, 'Reset Stock', batchNo, ket);
+      }
+
+      const freshDB = await this.getAllData();
+      return { success: true, batchNo, count: items.length, data: freshDB };
+    } catch (e) {
+      return { success: false, message: e.message || 'Gagal melakukan reset stok.' };
+    }
   }
-}
-
-function confirmDelete(sheetName, id) {
-  showConfirmModal('Yakin ingin menghapus data ini?', async () => {
-    showLoader(true, 'Menghapus data...');
-    const res = await API.deleteRecord(sheetName, id, USER.Nama);
-    showLoader(false);
-    if (res.success) {
-      DB = res.data;
-      refreshGlobalProdDatalist();
-      toast('Data berhasil dihapus!');
-      SUB_TAB = 'list';
-      navigate(CURRENT_PAGE, true);
-    } else {
-      showAlertModal('Gagal menghapus: ' + res.message, 'Error');
-    }
-  }, 'Konfirmasi Hapus');
-}
-
-function editSimple(sheetName, prefix, id) {
-  const row = (DB[sheetName] || []).find(x => x.ID === id);
-  if (!row) return;
-  switchSubTab('form', true);
-  Object.keys(row).forEach(k => {
-    const el = document.getElementById(prefix + k);
-    if (el) el.value = row[k];
-  });
-  if (row.ProdukID) {
-    const p = (DB.Produk || []).find(x => x.ID === row.ProdukID);
-    const scanEl = document.getElementById(prefix + 'scan');
-    if (p && scanEl) scanEl.value = p.SKU || p.Kode || '';
-  }
-  window.scrollTo({ top: 0, behavior: 'smooth' });
-}
-
-function renderDashboard() {
-  const totJual = (DB.Penjualan || []).reduce((s, r) => s + Number(r.Total || 0), 0);
-  const totNilaiStok = (DB.Produk || []).filter(p => p.Tipe === 'Barang').reduce((s, p) => s + (Number(p.Stok) * Number(p.HPP)), 0);
-  document.getElementById('mainContent').innerHTML = `
-    <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">Total Penjualan</div><div class="kpi-val">${rp(totJual)}</div></div>
-      <div class="kpi-card" style="border-left-color:var(--success)"><div class="kpi-label">Nilai Aset Stok</div><div class="kpi-val">${rp(totNilaiStok)}</div></div>
-      <div class="kpi-card" style="border-left-color:var(--warning)"><div class="kpi-label">Total Data Produk</div><div class="kpi-val">${(DB.Produk||[]).length}</div></div>
-      <div class="kpi-card" style="border-left-color:#8b5cf6"><div class="kpi-label">Promo & Bundling</div><div class="kpi-val">${(DB.Promo||[]).length + (DB.Bundling||[]).length}</div></div>
-    </div>
-    <div class="card">
-      <div class="card-header">
-        <div class="card-title">Transaksi Penjualan Terbaru</div>
-        <button class="btn btn-primary btn-sm" onclick="navigate('cek_harga')"><i class="fa-solid fa-barcode"></i> Buka Mode Cek Harga Pelanggan</button>
-      </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>No Invoice</th><th>Tanggal</th><th>Shift</th><th>Customer</th><th>Metode</th><th>Kasir</th><th>Total</th></tr></thead>
-          <tbody>
-            ${(DB.Penjualan || []).slice(-5).reverse().map(r => `
-              <tr><td><b>${r.NoFaktur}</b></td><td>${r.Tanggal}</td><td><span class="badge badge-blue">${r.Shift || 'Shift 1'}</span></td><td>${r.CustomerNama}</td><td>${r.MetodeBayar || 'Tunai'}</td><td>${r.Kasir}</td><td><b>${rp(r.Total)}</b></td></tr>
-            `).join('') || '<tr><td colspan="7" style="text-align:center;color:var(--muted);">Belum ada transaksi penjualan.</td></tr>'}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  `;
-}
+};
