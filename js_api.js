@@ -192,16 +192,20 @@ const API = {
   /* --- SYNC CEPAT KHUSUS STOCK OPNAME (MINIM LOADING) --- */
   async refreshSOData() {
     try {
-      const [rakItems, revLogs] = await Promise.all([
+      const [rakItems, revLogs, produk, mutasi, stockOpname] = await Promise.all([
         fetchTable('SORakItems'),
-        fetchTable('SORevisiLog')
+        fetchTable('SORevisiLog'),
+        fetchTable('Produk'),
+        fetchTable('MutasiStok'),
+        fetchTable('StockOpname')
       ]);
-      return { success: true, SORakItems: rakItems, SORevisiLog: revLogs };
+      return { success: true, SORakItems: rakItems, SORevisiLog: revLogs, Produk: produk, MutasiStok: mutasi, StockOpname: stockOpname };
     } catch (e) {
       return { success: false, message: e.message || 'Gagal sinkron data Stock Opname.' };
     }
   },
 
+  /* --- SIMPAN BATCH RAK & LANGSUNG ISI STOK POS --- */
   async saveSORakBatch(records) {
     try {
       const sb = getSB();
@@ -213,6 +217,22 @@ const API = {
       });
       const { error } = await sb.from('so_rak_items').insert(payloads);
       if (error) throw error;
+
+      // Langsung tambahkan hasil scan ke stok POS (karena stok sudah 0 dari Reset Stock)
+      for (const rec of records) {
+        const qty = Number(rec.QtyOpname) || 0;
+        if (qty !== 0) {
+          await rpcAdjustStock(
+            rec.ProdukID,
+            qty,
+            rec.TanggalOpname,
+            'Stock Opname',
+            rec.NoBatch,
+            `Rak ${rec.KodeRak} | Opname: ${rec.PetugasOpname}`
+          );
+        }
+      }
+
       const synced = await this.refreshSOData();
       return { success: true, count: payloads.length, ...synced };
     } catch (e) {
@@ -220,6 +240,7 @@ const API = {
     }
   },
 
+  /* --- SIMPAN REVISI SO & LANGSUNG KOREKSI STOK POS --- */
   async saveSORevisi(record) {
     try {
       const sb = getSB();
@@ -228,53 +249,23 @@ const API = {
       const payload = rowToDb('SORevisiLog', record);
       const { error } = await sb.from('so_revisi_log').insert(payload);
       if (error) throw error;
+
+      const delta = Number(record.QtyRevisiDelta) || 0;
+      if (delta !== 0) {
+        await rpcAdjustStock(
+          record.ProdukID,
+          delta,
+          record.TanggalOpname,
+          'Revisi Stock SO',
+          `REV-${record.KodeRak}`,
+          `${record.AlasanRevisi} (${record.NamaPerevisi})`
+        );
+      }
+
       const synced = await this.refreshSOData();
       return { success: true, id: record.ID, ...synced };
     } catch (e) {
       return { success: false, message: e.message || 'Gagal menyimpan revisi SO.' };
-    }
-  },
-
-  async applySOToPOSStock(items, tanggalOpname, userName) {
-    try {
-      const sb = getSB();
-      const batchNo = 'SO-FIN-' + Date.now().toString().slice(-5);
-      const tgl = tanggalOpname || new Date().toISOString().split('T')[0];
-      let updatedCount = 0;
-
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i];
-        const delta = Number(it.totalFisik) - Number(it.stokSistem);
-        if (delta === 0) continue;
-
-        await sb.from('stock_opname').insert({
-          id: `SOFIN-${Date.now()}-${i}`,
-          no_opname: batchNo,
-          tanggal: tgl,
-          produk_id: it.produkId,
-          produk_nama: it.nama,
-          stok_sistem: Number(it.stokSistem),
-          stok_fisik: Number(it.totalFisik),
-          selisih: delta,
-          keterangan: `[FINALISASI SO ${tgl}] Opname: ${it.qtyOpname}, Revisi: ${it.qtyRevisi >= 0 ? '+' : ''}${it.qtyRevisi}`,
-          user_nama: userName || 'Admin'
-        });
-
-        await rpcAdjustStock(
-          it.produkId,
-          delta,
-          tgl,
-          'Stock Opname',
-          batchNo,
-          `Finalisasi SO ${tgl} (Opname: ${it.qtyOpname}, Revisi: ${it.qtyRevisi})`
-        );
-        updatedCount++;
-      }
-
-      const freshDB = await this.getAllData();
-      return { success: true, batchNo, updatedCount, data: freshDB };
-    } catch (e) {
-      return { success: false, message: e.message || 'Gagal menerapkan hasil SO ke stok POS.' };
     }
   },
 

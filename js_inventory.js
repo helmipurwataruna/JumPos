@@ -1,7 +1,7 @@
 /* ============================================================================
-   JS_INVENTORY.JS - RESET STOCK, STOCK OPNAME PRO (FAST-ENTRY + KAMERA HP +
-   RESUME REALTIME + TRACEABILITY + REVISI AUDIT), REVISI STOCK,
-   & PURCHASE ORDER BERBASIS ANALISIS PARETO (AUTO-REPLENISHMENT)
+   JS_INVENTORY.JS - RESET STOCK, STOCK OPNAME PRO (14 HARI RESET LOCK,
+   CLEAN UI, FAST-ENTRY + KAMERA HP, RESUME REALTIME + TRACEABILITY + REVISI),
+   REVISI STOCK, & PURCHASE ORDER BERBASIS ANALISIS PARETO
    ============================================================================ */
 
 /* --- 1. RESET STOCK (SEMUA / PER KATEGORI / PILIH MANUAL) --- */
@@ -35,7 +35,7 @@ function renderResetStock() {
         </div>
         <div class="form-group col-4">
           <label>Alasan Reset (Wajib Diisi)</label>
-          <input id="rst_alasan" class="form-control" placeholder="cth: Tutup buku akhir tahun / Opname massal">
+          <input id="rst_alasan" class="form-control" placeholder="cth: Tutup buku / Stock Opname">
         </div>
       </div>
 
@@ -114,7 +114,7 @@ function executeResetStock() {
     if (res.success) {
       DB = res.data;
       refreshGlobalProdDatalist();
-      toast(`Berhasil reset ${res.count} barang (Ref: ${res.batchNo})`);
+      toast(`Berhasil reset ${res.count} barang (Ref: ${res.batchNo}). Periode SO dibuka 14 hari.`);
       renderResetStock();
     } else {
       showAlertModal('Gagal reset stok: ' + res.message, 'Error');
@@ -123,10 +123,11 @@ function executeResetStock() {
 }
 
 /* ============================================================================
-   2. STOCK OPNAME PRO (FAST-ENTRY RAK + KAMERA HP + RESUME REALTIME +
-      TRACEABILITY LOKASI RAK + REVISI STOK SO & AUDIT TRAIL)
+   2. STOCK OPNAME PRO (PERIODE 14 HARI DARI RESET STOCK, CLEAN UI,
+      FAST-ENTRY + KAMERA HP, RESUME REALTIME, TRACEABILITY & REVISI AUDIT)
    ============================================================================ */
-const SO_DRAFT_STORAGE_KEY = 'jumpos_so_rak_draft_v1';
+const SO_DRAFT_STORAGE_KEY = 'jumpos_so_rak_draft_v2';
+const SO_PERIOD_MAX_DAYS = 14;
 let SO_ACTIVE_TAB = 'input'; // 'input' | 'resume'
 let SO_DRAFT_ITEMS = [];
 let SO_SELECTED_PROD = null;
@@ -144,23 +145,27 @@ function ensureSOProStyles() {
   st.id = 'soProCustomStyle';
   st.textContent = `
     .so-wrap { display:flex; flex-direction:column; gap:12px; }
-    .so-tabs { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
-    .so-tab-group { display:flex; gap:8px; flex-wrap:wrap; }
-    .so-card { background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:14px 16px; box-shadow:0 1px 4px rgba(15,23,42,0.05); }
+    .so-topbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
+    .so-tab-group { display:flex; gap:6px; flex-wrap:wrap; }
+    .so-card { background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:14px 16px; box-shadow:0 1px 3px rgba(15,23,42,0.04); }
     .so-header-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; }
-    .so-fast-grid { display:grid; grid-template-columns: 1.4fr 1.5fr 110px auto; gap:10px; align-items:end; }
+    .so-fast-grid { display:grid; grid-template-columns:1.35fr 1.55fr 110px 110px; gap:10px; align-items:end; }
+    .so-scan-row { display:flex; gap:6px; }
     .so-kpi-grid { display:grid; grid-template-columns:repeat(4, 1fr); gap:10px; }
     .so-kpi-box { background:#fff; border:1px solid #cbd5e1; border-radius:12px; padding:12px 14px; }
-    .so-kpi-label { font-size:11.5px; font-weight:700; color:#475569; text-transform:uppercase; letter-spacing:0.3px; }
+    .so-kpi-label { font-size:11px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.3px; }
     .so-kpi-val { font-size:22px; font-weight:800; color:#0f172a; margin-top:4px; }
-    .so-scan-big { height:44px !important; font-size:15px !important; font-weight:700; border:2px solid #2563eb !important; background:#f8fafc !important; }
-    .so-scan-big:focus { background:#fff !important; box-shadow:0 0 0 3px rgba(37,99,235,0.2); }
+    .so-label { font-size:12px; font-weight:700; color:#334155; display:block; margin-bottom:4px; }
+    .so-scan-big { height:44px !important; font-size:15px !important; font-weight:700; border:2px solid #2563eb !important; background:#fff !important; }
+    .so-scan-big:focus { box-shadow:0 0 0 3px rgba(37,99,235,0.18); }
     .so-qty-big { height:44px !important; font-size:17px !important; font-weight:800; text-align:center; border:2px solid #0f172a !important; }
-    .so-qty-big:focus { border-color:#16a34a !important; box-shadow:0 0 0 3px rgba(22,163,74,0.2); }
-    .so-confirm-box { min-height:44px; padding:6px 10px; border-radius:8px; border:1.5px dashed #94a3b8; background:#f8fafc; display:flex; flex-direction:column; justify-content:center; }
-    .so-confirm-box.found { border-style:solid; border-color:#16a34a; background:#ecfdf5; }
-    .so-confirm-box.error { border-style:solid; border-color:#dc2626; background:#fef2f2; }
-    .so-live-pill { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; background:#ecfdf5; border:1px solid #86efac; color:#15803d; font-size:11.5px; font-weight:700; }
+    .so-qty-big:focus { border-color:#16a34a !important; box-shadow:0 0 0 3px rgba(22,163,74,0.18); }
+    .so-confirm-box { height:44px; padding:0 12px; border-radius:8px; border:1px solid #cbd5e1; background:#f8fafc; display:flex; flex-direction:column; justify-content:center; overflow:hidden; }
+    .so-confirm-box.found { border-color:#16a34a; background:#ecfdf5; }
+    .so-confirm-box.error { border-color:#dc2626; background:#fef2f2; }
+    .so-period-pill { display:inline-flex; align-items:center; gap:6px; padding:5px 11px; border-radius:999px; font-size:12px; font-weight:700; }
+    .so-period-pill.active { background:#ecfdf5; border:1px solid #86efac; color:#15803d; }
+    .so-period-pill.expired { background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; }
     .so-live-dot { width:8px; height:8px; border-radius:50%; background:#16a34a; animation:soPulse 1.5s infinite; }
     @keyframes soPulse { 0%,100%{opacity:1; transform:scale(1);} 50%{opacity:0.4; transform:scale(0.85);} }
     .so-draft-scroll { max-height:460px; overflow-y:auto; border:1px solid #e2e8f0; border-radius:10px; }
@@ -172,8 +177,9 @@ function ensureSOProStyles() {
     .so-row-click:hover { background:#eff6ff !important; }
     .so-modal-bg { position:fixed; inset:0; z-index:999; background:rgba(15,23,42,0.65); display:none; align-items:center; justify-content:center; padding:12px; }
     .so-modal-box { background:#fff; border-radius:14px; width:100%; max-width:860px; max-height:92vh; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 45px rgba(0,0,0,0.3); }
-    .so-filter-bar { display:grid; grid-template-columns:180px 180px 190px 1fr auto; gap:8px; align-items:end; }
-    .so-sticky-save { position:sticky; bottom:8px; z-index:15; background:#0f172a; color:#fff; border-radius:12px; padding:12px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 20px rgba(15,23,42,0.28); }
+    .so-filter-bar { display:grid; grid-template-columns:165px 175px 175px 1fr auto; gap:8px; align-items:end; }
+    .so-sticky-save { position:sticky; bottom:8px; z-index:15; background:#0f172a; color:#fff; border-radius:12px; padding:12px 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; box-shadow:0 8px 20px rgba(15,23,42,0.25); }
+    .so-lock-card { text-align:center; padding:36px 20px; max-width:500px; margin:16px auto; }
     @media (max-width: 900px) {
       .so-header-grid { grid-template-columns:repeat(2, 1fr); }
       .so-fast-grid { grid-template-columns:1fr 1fr; }
@@ -192,29 +198,75 @@ function ensureSOProStyles() {
   document.head.appendChild(st);
 }
 
-/* --- CARI TANGGAL DEFAULT DARI RESET STOCK POS TERAKHIR --- */
-function getDefaultSOTanggal() {
-  const dates = [];
+function parseLocalYMD(ymd) {
+  const parts = String(ymd || '').slice(0, 10).split('-').map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+function formatLocalYMD(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatShortDateID(ymd) {
+  const d = parseLocalYMD(ymd);
+  if (!d) return ymd || '-';
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+/* --- CEK PERIODE SO AKTIF (MAKSIMAL 14 HARI DARI RESET STOCK TERAKHIR) --- */
+function getActiveSOPeriod() {
+  const resetDates = [];
   (DB.StockOpname || []).forEach(r => {
     if (String(r.Keterangan || '').toUpperCase().includes('[RESET STOCK]') && r.Tanggal) {
-      dates.push(String(r.Tanggal).slice(0, 10));
+      resetDates.push(String(r.Tanggal).slice(0, 10));
     }
   });
   (DB.MutasiStok || []).forEach(m => {
     if (String(m.Jenis || '').toLowerCase() === 'reset stock' && m.Tanggal) {
-      dates.push(String(m.Tanggal).slice(0, 10));
+      resetDates.push(String(m.Tanggal).slice(0, 10));
     }
   });
-  if (dates.length === 0) return today();
-  dates.sort();
-  return dates[dates.length - 1];
+
+  if (resetDates.length === 0) {
+    return { active: false, reason: 'no_reset', resetDate: null, expireDate: null, daysPassed: null, daysLeft: 0 };
+  }
+
+  resetDates.sort();
+  const resetDate = resetDates[resetDates.length - 1];
+  const dReset = parseLocalYMD(resetDate);
+  const dToday = parseLocalYMD(today());
+  if (!dReset || !dToday) {
+    return { active: false, reason: 'no_reset', resetDate: null, expireDate: null, daysPassed: null, daysLeft: 0 };
+  }
+
+  const dExpire = new Date(dReset.getFullYear(), dReset.getMonth(), dReset.getDate() + SO_PERIOD_MAX_DAYS);
+  const expireDate = formatLocalYMD(dExpire);
+  const daysPassed = Math.round((dToday - dReset) / 86400000);
+
+  if (daysPassed > SO_PERIOD_MAX_DAYS) {
+    return { active: false, reason: 'expired', resetDate, expireDate, daysPassed, daysLeft: 0 };
+  }
+
+  const daysLeft = Math.max(0, SO_PERIOD_MAX_DAYS - Math.max(0, daysPassed));
+  return { active: true, reason: 'ok', resetDate, expireDate, daysPassed, daysLeft };
+}
+
+function goToResetStockPage() {
+  if (typeof MENU_CONFIG !== 'undefined' && Array.isArray(MENU_CONFIG)) {
+    const m = MENU_CONFIG.find(x =>
+      String(x.id || '').toLowerCase().includes('reset') ||
+      String(x.label || '').toLowerCase().includes('reset')
+    );
+    if (m && typeof navigate === 'function') return navigate(m.id);
+  }
+  if (typeof navigate === 'function') navigate('reset_stock');
 }
 
 function loadSODraftState() {
   try {
     const raw = localStorage.getItem(SO_DRAFT_STORAGE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw);
+    return raw ? JSON.parse(raw) : null;
   } catch (e) {
     return null;
   }
@@ -222,8 +274,9 @@ function loadSODraftState() {
 
 function saveSODraftState() {
   try {
+    const period = getActiveSOPeriod();
     const state = {
-      tanggal: document.getElementById('so_tanggal')?.value || getDefaultSOTanggal(),
+      tanggal: period.resetDate || '',
       petugasInput: document.getElementById('so_petugasInput')?.value || (USER ? USER.Nama : ''),
       petugasOpname: document.getElementById('so_petugasOpname')?.value || '',
       kodeRak: document.getElementById('so_kodeRak')?.value || '',
@@ -256,11 +309,11 @@ function formatSOWaktu(isoStr) {
   if (isNaN(d.getTime())) return String(isoStr);
   return d.toLocaleString('id-ID', {
     day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit'
+    hour: '2-digit', minute: '2-digit'
   });
 }
 
-/* --- PENCARIAN KETAT: HANYA KODE BARANG / BARCODE (NAMA DINONAKTIFKAN) --- */
+/* --- PENCARIAN KETAT: HANYA KODE BARANG / BARCODE (TANPA NAMA) --- */
 function findProductStrictCodeOrBarcode(raw) {
   const key = String(raw || '').trim().toLowerCase();
   if (!key) return null;
@@ -270,30 +323,27 @@ function findProductStrictCodeOrBarcode(raw) {
   ) || null;
 }
 
-/* --- AKTIFKAN SUPABASE REALTIME UNTUK SYNC HP -> DESKTOP --- */
+/* --- SUPABASE REALTIME SYNC (HP LAPANGAN -> DESKTOP ADMIN) --- */
 function initSORealtimeListener() {
   if (SO_REALTIME_BOUND) return;
   SO_REALTIME_BOUND = true;
   if (typeof API.subscribeSORealtime !== 'function') return;
 
-  API.subscribeSORealtime((tableName) => {
+  API.subscribeSORealtime(() => {
     clearTimeout(SO_REALTIME_TIMER);
     SO_REALTIME_TIMER = setTimeout(async () => {
       const res = await API.refreshSOData();
       if (!res.success) return;
       DB.SORakItems = res.SORakItems;
       DB.SORevisiLog = res.SORevisiLog;
+      if (res.Produk) DB.Produk = res.Produk;
+      if (res.MutasiStok) DB.MutasiStok = res.MutasiStok;
+      if (res.StockOpname) DB.StockOpname = res.StockOpname;
 
-      if (CURRENT_PAGE === 'opname') {
-        if (SO_ACTIVE_TAB === 'resume') {
-          renderSOResumeBody();
-          if (SO_DETAIL_PROD_ID && document.getElementById('so_detailModal')?.style.display === 'flex') {
-            renderSODetailModalContent(SO_DETAIL_PROD_ID);
-          }
-        }
-        const badge = document.getElementById('so_liveSyncTime');
-        if (badge) {
-          badge.innerText = 'Update ' + new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      if (CURRENT_PAGE === 'opname' && SO_ACTIVE_TAB === 'resume') {
+        renderSOResumeBody();
+        if (SO_DETAIL_PROD_ID && document.getElementById('so_detailModal')?.style.display === 'flex') {
+          renderSODetailModalContent(SO_DETAIL_PROD_ID);
         }
       }
     }, 350);
@@ -311,275 +361,267 @@ function renderOpname() {
   ensureSOProStyles();
   initSORealtimeListener();
 
+  const period = getActiveSOPeriod();
   const savedDraft = loadSODraftState();
-  if (SO_DRAFT_ITEMS.length === 0 && savedDraft && Array.isArray(savedDraft.items) && savedDraft.items.length > 0) {
+
+  // Bersihkan draft jika berasal dari periode reset stock lama
+  if (savedDraft && period.resetDate && savedDraft.tanggal && savedDraft.tanggal !== period.resetDate) {
+    SO_DRAFT_ITEMS = [];
+    localStorage.removeItem(SO_DRAFT_STORAGE_KEY);
+  } else if (SO_DRAFT_ITEMS.length === 0 && savedDraft && Array.isArray(savedDraft.items) && savedDraft.items.length > 0) {
     SO_DRAFT_ITEMS = savedDraft.items;
   }
 
-  const defTgl = (savedDraft && savedDraft.tanggal) ? savedDraft.tanggal : getDefaultSOTanggal();
-  if (!SO_RESUME_DATE) SO_RESUME_DATE = defTgl;
+  const allDates = [...new Set([
+    ...(period.resetDate ? [period.resetDate] : []),
+    ...(DB.SORakItems || []).map(r => String(r.TanggalOpname || '').slice(0, 10)).filter(Boolean),
+    ...(DB.StockOpname || []).filter(r => String(r.Keterangan || '').toUpperCase().includes('[RESET STOCK]')).map(r => String(r.Tanggal || '').slice(0, 10)).filter(Boolean)
+  ])].sort().reverse();
+
+  if (!SO_RESUME_DATE) {
+    SO_RESUME_DATE = period.resetDate || allDates[0] || today();
+  }
+
   const defPetugasInput = (savedDraft && savedDraft.petugasInput) ? savedDraft.petugasInput : (USER ? USER.Nama : '');
   const defPetugasOpname = (savedDraft && savedDraft.petugasOpname) ? savedDraft.petugasOpname : '';
   const defKodeRak = (savedDraft && savedDraft.kodeRak) ? savedDraft.kodeRak : '';
-
-  const allDates = [...new Set([
-    defTgl,
-    today(),
-    ...(DB.SORakItems || []).map(r => String(r.TanggalOpname || '').slice(0, 10)).filter(Boolean)
-  ])].sort().reverse();
-
   const kats = [...new Set((DB.Kategori || []).map(k => k.Nama).concat((DB.Produk || []).map(p => p.Kategori)).filter(Boolean))].sort();
+
+  const periodPillHtml = period.active
+    ? `<span class="so-period-pill active"><span class="so-live-dot"></span>SO ${formatShortDateID(period.resetDate)} &bull; Sisa ${period.daysLeft} hari</span>`
+    : `<span class="so-period-pill expired"><i class="fa-solid fa-lock"></i>${period.reason === 'expired' ? 'Periode SO 14 Hari Berakhir' : 'Belum Reset Stock'}</span>`;
+
+  const inputPanelContent = !period.active ? `
+    <div class="so-card so-lock-card">
+      <div style="font-size:38px; color:#dc2626; margin-bottom:10px;"><i class="fa-solid fa-lock"></i></div>
+      <h3 style="margin:0 0 8px 0; color:#0f172a; font-size:17px;">
+        ${period.reason === 'expired' ? 'Periode Stock Opname Sudah Berakhir' : 'Belum Ada Reset Stock Aktif'}
+      </h3>
+      <p style="margin:0 0 18px 0; color:#475569; font-size:13.5px; line-height:1.5;">
+        ${period.reason === 'expired'
+          ? `Reset Stock terakhir tanggal <b>${formatShortDateID(period.resetDate)}</b> sudah melewati batas 14 hari (berakhir ${formatShortDateID(period.expireDate)}). Lakukan Reset Stock baru untuk memulai SO.`
+          : `Lakukan <b>Reset Stock</b> terlebih dahulu untuk membuka periode Stock Opname (berlaku 14 hari).`}
+      </p>
+      <button type="button" class="btn btn-primary" style="padding:10px 22px; font-weight:700;" onclick="goToResetStockPage()">
+        <i class="fa-solid fa-eraser"></i> Buka Reset Stock
+      </button>
+    </div>
+  ` : `
+    <!-- 1. HEADER RAK -->
+    <div class="so-card">
+      <div class="so-header-grid">
+        <div>
+          <label class="so-label">Tanggal Opname</label>
+          <input type="date" id="so_tanggal" class="form-control" value="${period.resetDate}" readonly style="background:#f1f5f9; font-weight:700; color:#0f172a; cursor:not-allowed;">
+        </div>
+        <div>
+          <label class="so-label">Petugas Input</label>
+          <input type="text" id="so_petugasInput" class="form-control" value="${defPetugasInput}" placeholder="Nama operator" oninput="onSOHeaderChange()">
+        </div>
+        <div>
+          <label class="so-label">Petugas Opname</label>
+          <input type="text" id="so_petugasOpname" class="form-control" value="${defPetugasOpname}" placeholder="Nama penghitung fisik" oninput="onSOHeaderChange()">
+        </div>
+        <div>
+          <label class="so-label" style="color:#1d4ed8;">Nomor / Kode Rak</label>
+          <input type="text" id="so_kodeRak" class="form-control" style="font-weight:800; text-transform:uppercase; border-color:#93c5fd; background:#eff6ff;" value="${defKodeRak}" placeholder="cth: RAK-A01" oninput="this.value=this.value.toUpperCase(); onSOHeaderChange()">
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. AREA SCAN CEPAT -->
+    <div class="so-card" style="border:2px solid #bfdbfe;">
+      <div id="so_cameraWrap" style="display:none; margin-bottom:12px; background:#0f172a; border-radius:10px; padding:10px; color:#fff;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <span style="font-size:12.5px; font-weight:700;"><i class="fa-solid fa-camera"></i> Scanner Kamera</span>
+          <button type="button" class="btn btn-danger btn-sm" onclick="stopSOCameraScanner()"><i class="fa-solid fa-xmark"></i> Tutup</button>
+        </div>
+        <div id="so_qrReader" style="width:100%; max-width:440px; margin:0 auto; border-radius:8px; overflow:hidden; background:#000;"></div>
+      </div>
+
+      <div class="so-fast-grid">
+        <div>
+          <label class="so-label" style="color:#1d4ed8;">Kode Barang / Barcode</label>
+          <div class="so-scan-row">
+            <input type="text" id="so_barcodeInput" class="form-control so-scan-big"
+              placeholder="Scan / ketik kode..."
+              autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
+              onkeydown="handleSOBarcodeKey(event)">
+            <button type="button" id="so_btnCamera" class="btn btn-primary" style="height:44px; padding:0 14px; flex-shrink:0;" title="Scan Kamera HP" onclick="toggleSOCameraScanner()">
+              <i class="fa-solid fa-camera"></i>
+            </button>
+          </div>
+        </div>
+        <div>
+          <label class="so-label">Produk</label>
+          <div id="so_prodConfirmBox" class="so-confirm-box">
+            <span style="font-size:13px; color:#94a3b8;">-</span>
+          </div>
+        </div>
+        <div>
+          <label class="so-label">Qty Fisik</label>
+          <input type="number" id="so_qtyInput" class="form-control so-qty-big" min="0" step="any"
+            placeholder="0" disabled
+            onkeydown="handleSOQtyKey(event)">
+        </div>
+        <div>
+          <button type="button" id="so_btnAddDraft" class="btn btn-success" style="height:44px; width:100%; justify-content:center; font-weight:800;" onclick="commitSOEntryToDraft()" disabled>
+            <i class="fa-solid fa-plus"></i> Tambah
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. DAFTAR SEMENTARA RAK -->
+    <div class="so-card" style="padding:12px 14px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+        <div style="font-weight:800; font-size:14px; color:#0f172a;">
+          Rak <span id="so_draftRakTitle" class="badge badge-blue">${defKodeRak || '-'}</span>
+        </div>
+        <button type="button" class="btn btn-outline btn-sm" onclick="clearSODraftList()">
+          <i class="fa-solid fa-trash-can"></i> Kosongkan
+        </button>
+      </div>
+
+      <div class="so-draft-scroll">
+        <table style="min-width:600px;">
+          <thead style="position:sticky; top:0; z-index:2;">
+            <tr>
+              <th style="width:42px; text-align:center;">No</th>
+              <th style="width:130px;">Kode / Barcode</th>
+              <th>Nama Barang</th>
+              <th style="width:72px; text-align:center;">Satuan</th>
+              <th style="width:145px; text-align:center;">Qty Fisik</th>
+              <th style="width:52px; text-align:center;">Hapus</th>
+            </tr>
+          </thead>
+          <tbody id="so_draftBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 4. SIMPAN DATA RAK -->
+    <div class="so-sticky-save">
+      <div style="font-size:15px; font-weight:800;">
+        <span id="so_draftBarisCount">0 Item</span> &bull; <span id="so_draftQtyTotal" style="color:#4ade80;">0 Qty</span>
+      </div>
+      <button type="button" class="btn btn-success" style="padding:10px 22px; font-size:14px; font-weight:800;" onclick="saveSORakToSupabase()">
+        <i class="fa-solid fa-cloud-arrow-up"></i> Simpan Data Rak
+      </button>
+    </div>
+  `;
 
   document.getElementById('mainContent').innerHTML = `
     <div class="so-wrap">
-      <!-- NAVIGASI TAB STOCK OPNAME -->
-      <div class="so-tabs">
+      <!-- NAVIGASI TAB -->
+      <div class="so-topbar">
         <div class="so-tab-group">
           <button type="button" class="btn ${SO_ACTIVE_TAB === 'input' ? 'btn-primary' : 'btn-outline'}" onclick="switchSOTab('input')">
-            <i class="fa-solid fa-barcode"></i> Input SO Lapangan (Per Rak)
-            ${SO_DRAFT_ITEMS.length > 0 ? `<span class="badge badge-amber" style="margin-left:4px;">${SO_DRAFT_ITEMS.length} Draft</span>` : ''}
+            <i class="fa-solid fa-barcode"></i> Input SO
+            ${SO_DRAFT_ITEMS.length > 0 ? `<span class="badge badge-amber" style="margin-left:4px;">${SO_DRAFT_ITEMS.length}</span>` : ''}
           </button>
           <button type="button" class="btn ${SO_ACTIVE_TAB === 'resume' ? 'btn-primary' : 'btn-outline'}" onclick="switchSOTab('resume')">
-            <i class="fa-solid fa-chart-column"></i> Resume Opname & Analisis Selisih
+            <i class="fa-solid fa-chart-column"></i> Resume Opname
           </button>
         </div>
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <span class="so-live-pill">
-            <span class="so-live-dot"></span>
-            <span id="so_liveSyncTime">Realtime Aktif</span>
-          </span>
+          ${periodPillHtml}
           <button type="button" class="btn btn-outline btn-sm" onclick="manualRefreshSO()">
-            <i class="fa-solid fa-rotate"></i> Sync SO
+            <i class="fa-solid fa-rotate"></i> Sync
           </button>
         </div>
       </div>
 
-      <!-- ================================================================
-           TAB 1: INPUT STOCK OPNAME (FAST-ENTRY MODE & KAMERA HP)
-           ================================================================ -->
+      <!-- TAB 1: INPUT SO -->
       <div id="soPanel_input" style="display:${SO_ACTIVE_TAB === 'input' ? 'flex' : 'none'}; flex-direction:column; gap:12px;">
-        <!-- HEADER WAJIB SEBELUM SCAN -->
-        <div class="so-card">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
-            <div style="font-weight:800; font-size:14px; color:#0f172a;">
-              <i class="fa-solid fa-clipboard-user" style="color:#2563eb; margin-right:6px;"></i>1. Identitas Rak & Tim Opname (Wajib Diisi Sebelum Scan)
-            </div>
-            <span id="so_headerStatusBadge" class="badge badge-amber">Lengkapi Header Rak</span>
-          </div>
-          <div class="so-header-grid">
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:700; font-size:12px;">Tanggal Opname *</label>
-              <input type="date" id="so_tanggal" class="form-control" value="${defTgl}" onchange="onSOHeaderChange()">
-              <small style="color:#64748b; font-size:10.5px;">Default: Tgl Reset Stok POS terakhir</small>
-            </div>
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:700; font-size:12px;">Petugas Input (Pemegang HP/PC) *</label>
-              <input type="text" id="so_petugasInput" class="form-control" value="${defPetugasInput}" placeholder="Nama operator input" oninput="onSOHeaderChange()">
-            </div>
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:700; font-size:12px;">Petugas Opname (Hitung Fisik) *</label>
-              <input type="text" id="so_petugasOpname" class="form-control" value="${defPetugasOpname}" placeholder="cth: Budi / Tim 1" oninput="onSOHeaderChange()">
-            </div>
-            <div class="form-group" style="margin:0;">
-              <label style="font-weight:700; font-size:12px; color:#1d4ed8;">Nomor / Kode Rak *</label>
-              <input type="text" id="so_kodeRak" class="form-control" style="font-weight:800; text-transform:uppercase; border-color:#93c5fd; background:#eff6ff;" value="${defKodeRak}" placeholder="cth: RAK-A01" oninput="this.value=this.value.toUpperCase(); onSOHeaderChange()">
-            </div>
-          </div>
-        </div>
-
-        <!-- AREA FAST-ENTRY SCAN BARCODE / KODE BARANG -->
-        <div class="so-card" style="border:2px solid #bfdbfe;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-            <div style="font-weight:800; font-size:14px; color:#0f172a;">
-              <i class="fa-solid fa-bolt" style="color:#d97706; margin-right:6px;"></i>2. Input Cepat (Fast-Entry Mode)
-            </div>
-            <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
-              <span class="badge badge-red"><i class="fa-solid fa-lock"></i> Hanya Kode / Barcode (Cari Nama Dinonaktifkan)</span>
-              <button type="button" id="so_btnCamera" class="btn btn-primary btn-sm" onclick="toggleSOCameraScanner()">
-                <i class="fa-solid fa-camera"></i> Scan Kamera HP
-              </button>
-            </div>
-          </div>
-
-          <!-- CONTAINER KAMERA HTML5-QRCODE -->
-          <div id="so_cameraWrap" style="display:none; margin-bottom:12px; background:#0f172a; border-radius:12px; padding:10px; color:#fff;">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-              <span style="font-size:12.5px; font-weight:700;"><i class="fa-solid fa-camera"></i> Arahkan Kamera ke Barcode Produk</span>
-              <button type="button" class="btn btn-danger btn-sm" onclick="stopSOCameraScanner()"><i class="fa-solid fa-xmark"></i> Tutup Kamera</button>
-            </div>
-            <div id="so_qrReader" style="width:100%; max-width:440px; margin:0 auto; border-radius:8px; overflow:hidden; background:#000;"></div>
-          </div>
-
-          <div class="so-fast-grid">
-            <div>
-              <label style="font-size:12px; font-weight:700; color:#1d4ed8; display:block; margin-bottom:4px;">Scan Barcode / Ketik Kode Barang lalu Enter</label>
-              <input type="text" id="so_barcodeInput" class="form-control so-scan-big"
-                placeholder="Scan barcode atau ketik KODE..."
-                autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"
-                onkeydown="handleSOBarcodeKey(event)">
-            </div>
-            <div>
-              <label style="font-size:12px; font-weight:700; color:#475569; display:block; margin-bottom:4px;">Konfirmasi Barang (Otomatis & Read-Only)</label>
-              <div id="so_prodConfirmBox" class="so-confirm-box">
-                <span style="font-size:12.5px; color:#64748b;">Menunggu scan barcode / kode barang...</span>
-              </div>
-            </div>
-            <div>
-              <label style="font-size:12px; font-weight:700; color:#0f172a; display:block; margin-bottom:4px;">Qty Fisik (Enter)</label>
-              <input type="number" id="so_qtyInput" class="form-control so-qty-big" min="0" step="any"
-                placeholder="0" disabled
-                onkeydown="handleSOQtyKey(event)">
-            </div>
-            <div>
-              <button type="button" id="so_btnAddDraft" class="btn btn-success" style="height:44px; width:100%; justify-content:center; font-weight:800; padding:0 18px;" onclick="commitSOEntryToDraft()" disabled>
-                <i class="fa-solid fa-plus"></i> Masuk Daftar
-              </button>
-            </div>
-          </div>
-          <div style="margin-top:8px; font-size:11.5px; color:#64748b;">
-            Alur kilat: <b>Scan Barcode / Ketik Kode</b> &rarr; Enter &rarr; Kursor otomatis ke <b>Qty Fisik</b> &rarr; Ketik angka &rarr; <b>Enter</b> &rarr; Masuk daftar &amp; balik ke Barcode.
-          </div>
-        </div>
-
-        <!-- DAFTAR SEMENTARA (DRAFT LIST PER RAK 50+ ITEM) -->
-        <div class="so-card" style="padding:12px 14px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
-            <div>
-              <b style="font-size:14px; color:#0f172a;"><i class="fa-solid fa-list-ol" style="color:#2563eb; margin-right:6px;"></i>3. Daftar Sementara Rak <span id="so_draftRakTitle" class="badge badge-blue">-</span></b>
-              <div style="font-size:11.5px; color:#64748b;">Tersimpan otomatis di draft perangkat agar aman jika layar HP terkunci (mendukung 50+ item lancar).</div>
-            </div>
-            <div style="display:flex; gap:6px;">
-              <button type="button" class="btn btn-outline btn-sm" onclick="clearSODraftList()">
-                <i class="fa-solid fa-trash-can"></i> Kosongkan Draft
-              </button>
-            </div>
-          </div>
-
-          <div class="so-draft-scroll">
-            <table style="min-width:640px;">
-              <thead style="position:sticky; top:0; z-index:2;">
-                <tr>
-                  <th style="width:44px; text-align:center;">No</th>
-                  <th style="width:130px;">Kode / Barcode</th>
-                  <th>Nama Barang</th>
-                  <th style="width:75px; text-align:center;">Satuan</th>
-                  <th style="width:150px; text-align:center;">Qty Fisik (Edit Cepat)</th>
-                  <th style="width:70px; text-align:center;">Jam</th>
-                  <th style="width:52px; text-align:center;">Hapus</th>
-                </tr>
-              </thead>
-              <tbody id="so_draftBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- STICKY FOOTER SIMPAN DATA RAK -->
-        <div class="so-sticky-save">
-          <div>
-            <div style="font-size:11px; opacity:0.8; text-transform:uppercase;">Ringkasan Draft Rak Saat Ini</div>
-            <div style="font-size:16px; font-weight:800;">
-              <span id="so_draftBarisCount">0 Baris</span> &bull; <span id="so_draftQtyTotal" style="color:#4ade80;">0 Total Qty</span>
-            </div>
-          </div>
-          <button type="button" class="btn btn-success" style="padding:11px 22px; font-size:14px; font-weight:800;" onclick="saveSORakToSupabase()">
-            <i class="fa-solid fa-cloud-arrow-up"></i> Simpan Data Rak ke Database
-          </button>
-        </div>
+        ${inputPanelContent}
       </div>
 
-      <!-- ================================================================
-           TAB 2: RESUME OPNAME (REKAPITULASI, ANALISIS SELISIH & AUDIT)
-           ================================================================ -->
+      <!-- TAB 2: RESUME OPNAME -->
       <div id="soPanel_resume" style="display:${SO_ACTIVE_TAB === 'resume' ? 'flex' : 'none'}; flex-direction:column; gap:12px;">
-        <!-- KPI RINGKASAN ATAS -->
         <div class="so-kpi-grid">
           <div class="so-kpi-box">
             <div class="so-kpi-label">Total Item di-SO</div>
             <div class="so-kpi-val" id="so_kpiTotalItem">0</div>
-            <div id="so_kpiRakInfo" style="font-size:11.5px; color:#64748b; margin-top:2px;">0 Rak terinput</div>
+            <div id="so_kpiRakInfo" style="font-size:11.5px; color:#64748b; margin-top:2px;">0 Rak</div>
           </div>
           <div class="so-kpi-box" style="border-color:#86efac;">
-            <div class="so-kpi-label" style="color:#15803d;">Total Item Sesuai (Cocok)</div>
+            <div class="so-kpi-label" style="color:#15803d;">Item Sesuai</div>
             <div class="so-kpi-val" style="color:#16a34a;" id="so_kpiCocok">0</div>
-            <div style="font-size:11.5px; color:#15803d; margin-top:2px;">Selisih = 0</div>
           </div>
           <div class="so-kpi-box" style="border-color:#fca5a5;">
-            <div class="so-kpi-label" style="color:#b91c1c;">Total Item Selisih</div>
+            <div class="so-kpi-label" style="color:#b91c1c;">Item Selisih</div>
             <div class="so-kpi-val" style="color:#dc2626;" id="so_kpiSelisih">0</div>
             <div id="so_kpiSelisihSplit" style="font-size:11.5px; color:#b91c1c; margin-top:2px;">Minus: 0 • Plus: 0</div>
           </div>
           <div class="so-kpi-box" style="border-color:#93c5fd;">
-            <div class="so-kpi-label" style="color:#1d4ed8;">Total Nominal Selisih (Rp)</div>
+            <div class="so-kpi-label" style="color:#1d4ed8;">Nominal Selisih</div>
             <div class="so-kpi-val" id="so_kpiNominalRp">Rp 0</div>
-            <div style="font-size:11.5px; color:#64748b; margin-top:2px;">Selisih Qty &times; HPP</div>
           </div>
         </div>
 
-        <!-- FILTER & AKSI RESUME -->
         <div class="so-card">
           <div class="so-filter-bar">
             <div>
-              <label style="font-size:11.5px; font-weight:700; color:#475569; display:block; margin-bottom:4px;">Tanggal Opname</label>
-              <input type="date" id="so_resumeDate" class="form-control" value="${SO_RESUME_DATE}" list="soDatesList" onchange="SO_RESUME_DATE=this.value; renderSOResumeBody();">
-              <datalist id="soDatesList">${allDates.map(d => `<option value="${d}"></option>`).join('')}</datalist>
-            </div>
-            <div>
-              <label style="font-size:11.5px; font-weight:700; color:#475569; display:block; margin-bottom:4px;">Filter Status Selisih</label>
-              <select id="so_filterStatus" class="form-control" onchange="renderSOResumeBody()">
-                <option value="all">Tampilkan Semua</option>
-                <option value="selisih">Hanya yang Selisih</option>
-                <option value="prioritas">Selisih Terbesar (Prioritas)</option>
-                <option value="minus">Hanya Minus / Kurang</option>
-                <option value="plus">Hanya Plus / Lebih</option>
-                <option value="cocok">Hanya Cocok</option>
+              <label class="so-label">Tanggal Opname</label>
+              <select id="so_resumeDate" class="form-control" onchange="SO_RESUME_DATE=this.value; renderSOResumeBody();">
+                ${allDates.length
+                  ? allDates.map(d => `<option value="${d}" ${d === SO_RESUME_DATE ? 'selected' : ''}>${formatShortDateID(d)}</option>`).join('')
+                  : `<option value="${today()}">${formatShortDateID(today())}</option>`}
               </select>
             </div>
             <div>
-              <label style="font-size:11.5px; font-weight:700; color:#475569; display:block; margin-bottom:4px;">Filter Kategori</label>
+              <label class="so-label">Status Selisih</label>
+              <select id="so_filterStatus" class="form-control" onchange="renderSOResumeBody()">
+                <option value="all">Semua</option>
+                <option value="selisih">Hanya Selisih</option>
+                <option value="prioritas">Selisih Terbesar</option>
+                <option value="minus">Minus / Kurang</option>
+                <option value="plus">Plus / Lebih</option>
+                <option value="cocok">Cocok</option>
+              </select>
+            </div>
+            <div>
+              <label class="so-label">Kategori</label>
               <select id="so_filterKategori" class="form-control" onchange="renderSOResumeBody()">
                 <option value="__ALL__">Semua Kategori</option>
                 ${kats.map(k => `<option value="${k}">${k}</option>`).join('')}
               </select>
             </div>
             <div>
-              <label style="font-size:11.5px; font-weight:700; color:#475569; display:block; margin-bottom:4px;">Cari Kode / Barcode / Nama Barang</label>
-              <input type="text" id="so_resumeSearch" class="form-control" placeholder="Ketik untuk memfilter tabel resume..." oninput="renderSOResumeBody()">
+              <label class="so-label">Pencarian</label>
+              <input type="text" id="so_resumeSearch" class="form-control" placeholder="Kode / Barcode / Nama..." oninput="renderSOResumeBody()">
             </div>
-            <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" class="btn btn-outline btn-sm" style="height:38px;" onclick="exportSOResumeToExcel()">
+            <div>
+              <button type="button" class="btn btn-outline" style="height:38px; width:100%; justify-content:center;" onclick="exportSOResumeToExcel()">
                 <i class="fa-solid fa-file-excel" style="color:#16a34a;"></i> Excel
-              </button>
-              <button type="button" class="btn btn-primary btn-sm" style="height:38px;" onclick="confirmApplySOToPOSStock()" title="Terapkan Total Qty Fisik (Opname + Revisi) menjadi Stok POS">
-                <i class="fa-solid fa-check-double"></i> Terapkan ke Stok POS
               </button>
             </div>
           </div>
-          <div style="margin-top:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="margin-top:10px;">
             <label style="font-size:12px; color:#334155; display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:600;">
               <input type="checkbox" id="so_chkIncludeUnscanned" onchange="renderSOResumeBody()">
-              Tampilkan juga barang POS yang belum ter-scan (Stok Sistem &ne; 0)
+              Sertakan barang belum di-scan (stok sistem &ne; 0)
             </label>
-            <span style="font-size:11.5px; color:#64748b;"><i class="fa-solid fa-hand-pointer"></i> Klik baris barang mana saja untuk <b>Lacak Lokasi Rak &amp; Revisi Stok SO</b></span>
           </div>
         </div>
 
-        <!-- TABEL RESUME OPNAME -->
         <div class="so-card" style="padding:0; overflow:hidden;">
           <div class="table-wrap" style="margin:0;">
-            <table style="min-width:1120px;">
+            <table style="min-width:1080px;">
               <thead>
                 <tr>
                   <th>Kode</th>
                   <th>Barcode</th>
                   <th>Nama Barang</th>
-                  <th style="text-align:right;">Stok Sistem<br><small style="font-weight:400;">(POS)</small></th>
-                  <th style="text-align:right; background:#eff6ff; color:#1e3a8a;">Hasil Opname<br><small style="font-weight:400;">(Scan Rak)</small></th>
-                  <th style="text-align:right; background:#fffbeb; color:#92400e;">Hasil Revisi<br><small style="font-weight:400;">(Adjustment)</small></th>
-                  <th style="text-align:right; background:#f0fdf4; color:#14532d;">Total Qty Fisik<br><small style="font-weight:400;">(Opname+Rev)</small></th>
-                  <th style="text-align:right;">Selisih Qty<br><small style="font-weight:400;">(Fisik-Sistem)</small></th>
-                  <th style="text-align:right;">Selisih Rupiah<br><small style="font-weight:400;">(&times; HPP)</small></th>
+                  <th style="text-align:right;">Stok Sistem</th>
+                  <th style="text-align:right; background:#eff6ff; color:#1e3a8a;">Hasil Opname</th>
+                  <th style="text-align:right; background:#fffbeb; color:#92400e;">Hasil Revisi</th>
+                  <th style="text-align:right; background:#f0fdf4; color:#14532d;">Total Fisik</th>
+                  <th style="text-align:right;">Selisih Qty</th>
+                  <th style="text-align:right;">Selisih Rp</th>
                   <th style="text-align:center;">Status</th>
-                  <th style="text-align:center;">Audit / Lacak</th>
+                  <th style="text-align:center;">Detail</th>
                 </tr>
               </thead>
               <tbody id="so_resumeBody"></tbody>
@@ -591,29 +633,29 @@ function renderOpname() {
 
     <!-- MODAL DUPLIKAT BARCODE DI RAK YANG SAMA -->
     <div id="so_dupModal" class="so-modal-bg">
-      <div class="so-modal-box" style="max-width:460px;">
+      <div class="so-modal-box" style="max-width:440px;">
         <div style="padding:14px 18px; border-bottom:1px solid #e2e8f0; background:#fffbeb;">
-          <b style="font-size:15px; color:#92400e;"><i class="fa-solid fa-copy" style="margin-right:6px;"></i>Barang Sudah Ada di Rak Ini!</b>
+          <b style="font-size:15px; color:#92400e;">Barang Sudah Ada di Rak Ini</b>
         </div>
         <div style="padding:16px 18px; font-size:13.5px; color:#334155; line-height:1.55;" id="so_dupMessage"></div>
         <div style="padding:12px 18px; border-top:1px solid #e2e8f0; background:#f8fafc; display:flex; flex-direction:column; gap:8px;">
           <button type="button" class="btn btn-primary" style="justify-content:center; padding:10px; font-weight:700;" onclick="resolveSODuplicate('merge')">
-            <i class="fa-solid fa-plus-circle"></i> Tambahkan ke Qty Sebelumnya
+            Tambahkan ke Qty Sebelumnya
           </button>
           <button type="button" class="btn btn-outline" style="justify-content:center; padding:10px; font-weight:700;" onclick="resolveSODuplicate('newrow')">
-            <i class="fa-solid fa-layer-group"></i> Buat Baris Baru di Rak Ini
+            Buat Baris Baru
           </button>
           <button type="button" class="btn btn-danger btn-sm" style="justify-content:center;" onclick="resolveSODuplicate('cancel')">Batal</button>
         </div>
       </div>
     </div>
 
-    <!-- MODAL TRACEABILITY LOKASI RAK & REVISI STOK SO -->
+    <!-- MODAL LACAK LOKASI RAK & REVISI STOK SO -->
     <div id="so_detailModal" class="so-modal-bg">
       <div class="so-modal-box">
         <div style="padding:14px 18px; border-bottom:1px solid #e2e8f0; background:#f8fafc; display:flex; justify-content:space-between; align-items:center;">
           <div>
-            <b style="font-size:15px; color:#0f172a;"><i class="fa-solid fa-magnifying-glass-location" style="color:#2563eb; margin-right:6px;"></i>Detail Pelacakan Lokasi Rak &amp; Revisi Stok SO</b>
+            <b style="font-size:15px; color:#0f172a;">Detail Lokasi Rak &amp; Revisi Stok SO</b>
             <div id="so_detailSubtitle" style="font-size:12px; color:#64748b;">-</div>
           </div>
           <button type="button" class="btn btn-outline btn-sm" onclick="closeSODetailModal()"><i class="fa-solid fa-xmark"></i></button>
@@ -626,39 +668,35 @@ function renderOpname() {
     </div>
   `;
 
-  if (SO_ACTIVE_TAB === 'input') {
+  if (SO_ACTIVE_TAB === 'input' && period.active) {
     onSOHeaderChange(false);
     renderSODraftTable();
     setTimeout(() => {
       const hdr = validateSOHeader(true);
       if (hdr.ok) document.getElementById('so_barcodeInput')?.focus();
-    }, 80);
-  } else {
+    }, 60);
+  } else if (SO_ACTIVE_TAB === 'resume') {
     renderSOResumeBody();
   }
 }
 
 /* --- VALIDASI & SIMPAN HEADER RAK --- */
 function validateSOHeader(silent = false) {
-  const tanggal = (document.getElementById('so_tanggal')?.value || '').trim();
+  const period = getActiveSOPeriod();
+  const tanggal = period.resetDate || '';
   const petugasInput = (document.getElementById('so_petugasInput')?.value || '').trim();
   const petugasOpname = (document.getElementById('so_petugasOpname')?.value || '').trim();
   const kodeRak = (document.getElementById('so_kodeRak')?.value || '').trim().toUpperCase();
 
-  const ok = !!(tanggal && petugasInput && petugasOpname && kodeRak);
-  const badge = document.getElementById('so_headerStatusBadge');
-  if (badge) {
-    badge.className = ok ? 'badge badge-green' : 'badge badge-amber';
-    badge.innerHTML = ok ? `<i class="fa-solid fa-circle-check"></i> Siap Scan (${kodeRak})` : 'Lengkapi Header Rak Dulu';
-  }
   const rakTitle = document.getElementById('so_draftRakTitle');
   if (rakTitle) rakTitle.innerText = kodeRak || '-';
 
+  const ok = !!(period.active && tanggal && petugasInput && petugasOpname && kodeRak);
   if (!ok && !silent) {
-    if (!tanggal) { showAlertModal('Tanggal Opname wajib diisi sebelum mulai scan!'); document.getElementById('so_tanggal')?.focus(); }
-    else if (!petugasInput) { showAlertModal('Nama Petugas Input wajib diisi!'); document.getElementById('so_petugasInput')?.focus(); }
-    else if (!petugasOpname) { showAlertModal('Nama Petugas Opname (Tim Lapangan) wajib diisi sebelum mulai scan!'); document.getElementById('so_petugasOpname')?.focus(); }
-    else if (!kodeRak) { showAlertModal('Nomor / Kode Rak wajib diisi sebelum mulai scan!'); document.getElementById('so_kodeRak')?.focus(); }
+    if (!period.active) showAlertModal('Periode SO tidak aktif. Lakukan Reset Stock terlebih dahulu.');
+    else if (!petugasInput) { showAlertModal('Petugas Input wajib diisi!'); document.getElementById('so_petugasInput')?.focus(); }
+    else if (!petugasOpname) { showAlertModal('Petugas Opname wajib diisi!'); document.getElementById('so_petugasOpname')?.focus(); }
+    else if (!kodeRak) { showAlertModal('Nomor / Kode Rak wajib diisi!'); document.getElementById('so_kodeRak')?.focus(); }
   }
   return { ok, tanggal, petugasInput, petugasOpname, kodeRak };
 }
@@ -678,7 +716,7 @@ async function toggleSOCameraScanner() {
   if (!hdr.ok) return;
 
   if (!window.Html5Qrcode) {
-    return showAlertModal('Library kamera barcode belum termuat. Periksa koneksi internet lalu refresh halaman.');
+    return showAlertModal('Library kamera barcode belum termuat. Refresh halaman terlebih dahulu.');
   }
 
   const wrap = document.getElementById('so_cameraWrap');
@@ -688,7 +726,7 @@ async function toggleSOCameraScanner() {
     SO_CAMERA_SCANNER = new Html5Qrcode('so_qrReader');
     SO_CAMERA_RUNNING = true;
     const btn = document.getElementById('so_btnCamera');
-    if (btn) btn.innerHTML = '<i class="fa-solid fa-video-slash"></i> Matikan Kamera';
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-video-slash"></i>';
 
     await SO_CAMERA_SCANNER.start(
       { facingMode: 'environment' },
@@ -706,8 +744,8 @@ async function toggleSOCameraScanner() {
     SO_CAMERA_RUNNING = false;
     if (wrap) wrap.style.display = 'none';
     const btn = document.getElementById('so_btnCamera');
-    if (btn) btn.innerHTML = '<i class="fa-solid fa-camera"></i> Scan Kamera HP';
-    showAlertModal('Gagal membuka kamera HP: ' + (err?.message || err) + '. Pastikan izin kamera diaktifkan dan akses melalui HTTPS.', 'Kamera Tidak Tersedia');
+    if (btn) btn.innerHTML = '<i class="fa-solid fa-camera"></i>';
+    showAlertModal('Kamera gagal dibuka. Pastikan izin kamera diaktifkan.', 'Kamera Tidak Tersedia');
   }
 }
 
@@ -723,7 +761,7 @@ async function stopSOCameraScanner() {
   const wrap = document.getElementById('so_cameraWrap');
   if (wrap) wrap.style.display = 'none';
   const btn = document.getElementById('so_btnCamera');
-  if (btn) btn.innerHTML = '<i class="fa-solid fa-camera"></i> Scan Kamera HP';
+  if (btn) btn.innerHTML = '<i class="fa-solid fa-camera"></i>';
 }
 
 /* --- FAST-ENTRY SCAN -> AUTO-FOCUS QTY -> ENTER -> BALIK KE BARCODE --- */
@@ -748,7 +786,7 @@ function processSOBarcodeLookup(codeText) {
     playSOBeep(false);
     if (box) {
       box.className = 'so-confirm-box error';
-      box.innerHTML = `<b style="color:#b91c1c; font-size:13px;"><i class="fa-solid fa-circle-xmark"></i> Kode / Barcode "${codeText}" tidak ditemukan!</b><span style="font-size:11px; color:#991b1b;">Pencarian berdasarkan nama dinonaktifkan. Pastikan barcode/kode benar.</span>`;
+      box.innerHTML = `<b style="color:#b91c1c; font-size:13px;">Kode / Barcode "${codeText}" tidak ditemukan</b>`;
     }
     if (qtyInp) { qtyInp.value = ''; qtyInp.disabled = true; }
     if (addBtn) addBtn.disabled = true;
@@ -762,10 +800,8 @@ function processSOBarcodeLookup(codeText) {
   if (box) {
     box.className = 'so-confirm-box found';
     box.innerHTML = `
-      <div style="font-weight:800; font-size:13.5px; color:#065f46; line-height:1.25;">${prod.Nama}</div>
-      <div style="font-size:11.5px; color:#047857; margin-top:2px;">
-        Kode: <b>${prod.Kode}</b> ${prod.SKU ? '• Barcode: <b>' + prod.SKU + '</b>' : ''} • Satuan: <b>${prod.Satuan || 'Pcs'}</b>
-      </div>
+      <div style="font-weight:800; font-size:13.5px; color:#065f46; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${prod.Nama}</div>
+      <div style="font-size:11px; color:#047857;">${prod.Kode} &bull; ${prod.Satuan || 'Pcs'}</div>
     `;
   }
   if (qtyInp) {
@@ -792,7 +828,7 @@ function commitSOEntryToDraft() {
 
   const qtyRaw = document.getElementById('so_qtyInput')?.value;
   if (qtyRaw === '' || qtyRaw === null || isNaN(Number(qtyRaw)) || Number(qtyRaw) < 0) {
-    toast('Masukkan Qty Fisik yang valid (minimal 0)!');
+    toast('Masukkan Qty Fisik yang valid!');
     document.getElementById('so_qtyInput')?.focus();
     return;
   }
@@ -807,8 +843,8 @@ function commitSOEntryToDraft() {
     const msgEl = document.getElementById('so_dupMessage');
     if (msgEl) {
       msgEl.innerHTML = `
-        Barang <b>${prod.Nama}</b> (<code>${prod.Kode}</code>) sudah ada di daftar rak <b>${hdr.kodeRak}</b> dengan Qty sebelumnya <b>${prev.qty} ${prod.Satuan || 'Pcs'}</b>.<br><br>
-        Scan baru: <b>${qty} ${prod.Satuan || 'Pcs'}</b>. Pilih tindakan:
+        <b>${prod.Nama}</b> (<code>${prod.Kode}</code>) sudah ada di rak <b>${hdr.kodeRak}</b> dengan Qty <b>${prev.qty} ${prod.Satuan || 'Pcs'}</b>.<br>
+        Input baru: <b>${qty} ${prod.Satuan || 'Pcs'}</b>.
       `;
     }
     const modal = document.getElementById('so_dupModal');
@@ -832,8 +868,7 @@ function resolveSODuplicate(action) {
 
   if (action === 'merge') {
     SO_DRAFT_ITEMS[dup.existingIdx].qty = Number(SO_DRAFT_ITEMS[dup.existingIdx].qty) + Number(dup.qty);
-    SO_DRAFT_ITEMS[dup.existingIdx].jam = new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
-    toast(`Qty ${dup.prod.Nama} digabung menjadi ${SO_DRAFT_ITEMS[dup.existingIdx].qty}`);
+    toast(`Qty digabung: ${SO_DRAFT_ITEMS[dup.existingIdx].qty}`);
     resetSOFastEntryAndRefocus();
   } else if (action === 'newrow') {
     pushSOItemToDraft(dup.prod, dup.qty);
@@ -850,8 +885,7 @@ function pushSOItemToDraft(prod, qty) {
     satuan: prod.Satuan || 'Pcs',
     qty: Number(qty),
     hpp: Number(prod.HPP || prod.HargaBeliSesudahPPN || prod.HargaBeliSebelumPPN) || 0,
-    stokSistem: Number(prod.Stok) || 0,
-    jam: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })
+    stokSistem: Number(prod.Stok) || 0
   });
   resetSOFastEntryAndRefocus();
 }
@@ -868,7 +902,7 @@ function resetSOFastEntryAndRefocus() {
   if (addBtn) addBtn.disabled = true;
   if (box) {
     box.className = 'so-confirm-box';
-    box.innerHTML = `<span style="font-size:12.5px; color:#64748b;">Menunggu scan barcode / kode barang berikutnya...</span>`;
+    box.innerHTML = `<span style="font-size:13px; color:#94a3b8;">-</span>`;
   }
 
   saveSODraftState();
@@ -901,18 +935,18 @@ function removeSODraftRow(idx) {
 
 function clearSODraftList() {
   if (SO_DRAFT_ITEMS.length === 0) return;
-  showConfirmModal(`Kosongkan ${SO_DRAFT_ITEMS.length} item di daftar sementara rak ini?`, () => {
+  showConfirmModal(`Kosongkan ${SO_DRAFT_ITEMS.length} item di daftar rak ini?`, () => {
     SO_DRAFT_ITEMS = [];
     saveSODraftState();
     renderSODraftTable();
     document.getElementById('so_barcodeInput')?.focus();
-  }, 'Kosongkan Draft Rak');
+  }, 'Kosongkan Draft');
 }
 
 function updateSODraftSummary() {
   const totalQty = SO_DRAFT_ITEMS.reduce((s, it) => s + (Number(it.qty) || 0), 0);
-  if (document.getElementById('so_draftBarisCount')) document.getElementById('so_draftBarisCount').innerText = `${SO_DRAFT_ITEMS.length} Baris`;
-  if (document.getElementById('so_draftQtyTotal')) document.getElementById('so_draftQtyTotal').innerText = `${totalQty} Total Qty`;
+  if (document.getElementById('so_draftBarisCount')) document.getElementById('so_draftBarisCount').innerText = `${SO_DRAFT_ITEMS.length} Item`;
+  if (document.getElementById('so_draftQtyTotal')) document.getElementById('so_draftQtyTotal').innerText = `${totalQty} Qty`;
 }
 
 function renderSODraftTable() {
@@ -936,14 +970,13 @@ function renderSODraftTable() {
           <button type="button" class="so-step-btn" onclick="stepSODraftQty(${idx}, 1)">+</button>
         </div>
       </td>
-      <td style="text-align:center; font-size:11.5px; color:#64748b;">${it.jam || '-'}</td>
       <td style="text-align:center;">
-        <button type="button" class="btn btn-danger btn-sm" style="padding:4px 8px;" onclick="removeSODraftRow(${idx})" title="Hapus item salah scan">
+        <button type="button" class="btn btn-danger btn-sm" style="padding:4px 8px;" onclick="removeSODraftRow(${idx})">
           <i class="fa-solid fa-trash"></i>
         </button>
       </td>
     </tr>
-  `).join('') : `<tr><td colspan="7" style="text-align:center; padding:26px; color:#94a3b8;">Belum ada item di draft rak ini. Isi header di atas lalu mulai scan barcode / ketik kode barang.</td></tr>`;
+  `).join('') : `<tr><td colspan="6" style="text-align:center; padding:24px; color:#94a3b8;">Belum ada item.</td></tr>`;
 
   updateSODraftSummary();
 }
@@ -952,7 +985,7 @@ async function saveSORakToSupabase() {
   const hdr = validateSOHeader(false);
   if (!hdr.ok) return;
   if (SO_DRAFT_ITEMS.length === 0) {
-    return showAlertModal('Daftar sementara rak masih kosong! Scan minimal 1 barang terlebih dahulu.');
+    return showAlertModal('Daftar rak masih kosong!');
   }
 
   const noBatch = `RAK-${hdr.kodeRak}-${Date.now().toString().slice(-5)}`;
@@ -975,13 +1008,18 @@ async function saveSORakToSupabase() {
     StokSistemSnapshot: Number(it.stokSistem) || 0
   }));
 
-  showLoader(true, `Menyimpan ${records.length} item Rak ${hdr.kodeRak}...`);
+  showLoader(true, `Menyimpan Rak ${hdr.kodeRak}...`);
   const res = await API.saveSORakBatch(records);
   showLoader(false);
 
   if (res.success) {
     DB.SORakItems = res.SORakItems || DB.SORakItems;
     DB.SORevisiLog = res.SORevisiLog || DB.SORevisiLog;
+    if (res.Produk) DB.Produk = res.Produk;
+    if (res.MutasiStok) DB.MutasiStok = res.MutasiStok;
+    if (res.StockOpname) DB.StockOpname = res.StockOpname;
+    refreshGlobalProdDatalist();
+
     SO_RESUME_DATE = hdr.tanggal;
     SO_DRAFT_ITEMS = [];
     const rakEl = document.getElementById('so_kodeRak');
@@ -989,7 +1027,7 @@ async function saveSORakToSupabase() {
     saveSODraftState();
     renderSODraftTable();
     validateSOHeader(true);
-    toast(`Rak ${hdr.kodeRak} (${records.length} item) tersimpan & live ke Desktop!`);
+    toast(`Rak ${hdr.kodeRak} (${records.length} item) tersimpan & stok POS diperbarui.`);
     rakEl?.focus();
   } else {
     showAlertModal('Gagal menyimpan data rak: ' + res.message, 'Error');
@@ -1000,25 +1038,41 @@ async function saveSORakToSupabase() {
    BAGIAN 2: RESUME OPNAME, TRACEABILITY & REVISI STOK SO (AUDIT TRAIL)
    ============================================================================ */
 async function manualRefreshSO() {
-  showLoader(true, 'Menyinkronkan data Stock Opname...');
+  showLoader(true, 'Menyinkronkan data SO...');
   const res = await API.refreshSOData();
   showLoader(false);
   if (res.success) {
     DB.SORakItems = res.SORakItems;
     DB.SORevisiLog = res.SORevisiLog;
+    if (res.Produk) DB.Produk = res.Produk;
+    if (res.MutasiStok) DB.MutasiStok = res.MutasiStok;
+    if (res.StockOpname) DB.StockOpname = res.StockOpname;
     if (SO_ACTIVE_TAB === 'resume') renderSOResumeBody();
     if (SO_DETAIL_PROD_ID && document.getElementById('so_detailModal')?.style.display === 'flex') {
       renderSODetailModalContent(SO_DETAIL_PROD_ID);
     }
-    toast('Data Stock Opname berhasil disinkronkan!');
+    toast('Data SO disinkronkan.');
   } else {
     showAlertModal('Gagal sync SO: ' + res.message);
   }
 }
 
+/* --- AMBIL STOK SISTEM SEBELUM RESET STOCK PADA TANGGAL OPNAME --- */
+function getResetStockMapByDate(tglOpname) {
+  const map = {};
+  (DB.StockOpname || []).forEach(r => {
+    const tgl = String(r.Tanggal || '').slice(0, 10);
+    if (tgl === tglOpname && String(r.Keterangan || '').toUpperCase().includes('[RESET STOCK]')) {
+      map[r.ProdukID] = Number(r.StokSistem) || 0;
+    }
+  });
+  return map;
+}
+
 function buildSOResumeData(tglOpname, includeUnscanned = false) {
   const rakRows = (DB.SORakItems || []).filter(r => String(r.TanggalOpname || '').slice(0, 10) === tglOpname);
   const revRows = (DB.SORevisiLog || []).filter(r => String(r.TanggalOpname || '').slice(0, 10) === tglOpname);
+  const resetStockMap = getResetStockMapByDate(tglOpname);
 
   const prodById = {};
   (DB.Produk || []).forEach(p => { prodById[p.ID] = p; });
@@ -1029,6 +1083,7 @@ function buildSOResumeData(tglOpname, includeUnscanned = false) {
   const ensureEntry = (pid, fallback = {}) => {
     if (!map[pid]) {
       const p = prodById[pid];
+      const stokSistem = (pid in resetStockMap) ? resetStockMap[pid] : 0;
       map[pid] = {
         produkId: pid,
         kode: p ? (p.Kode || '') : (fallback.KodeBarang || ''),
@@ -1037,7 +1092,7 @@ function buildSOResumeData(tglOpname, includeUnscanned = false) {
         kategori: p ? (p.Kategori || 'Umum') : 'Umum',
         satuan: p ? (p.Satuan || 'Pcs') : (fallback.Satuan || 'Pcs'),
         hpp: p ? (Number(p.HPP || p.HargaBeliSesudahPPN || p.HargaBeliSebelumPPN) || 0) : (Number(fallback.HPPSnapshot) || 0),
-        stokSistem: p ? (Number(p.Stok) || 0) : (Number(fallback.StokSistemSnapshot) || 0),
+        stokSistem,
         qtyOpname: 0,
         qtyRevisi: 0,
         rakCount: 0,
@@ -1065,8 +1120,8 @@ function buildSOResumeData(tglOpname, includeUnscanned = false) {
   });
 
   if (includeUnscanned) {
-    (DB.Produk || []).filter(p => (p.Tipe || 'Barang') === 'Barang' && Number(p.Stok) !== 0).forEach(p => {
-      ensureEntry(p.ID);
+    Object.entries(resetStockMap).forEach(([pid, stokLama]) => {
+      if (Number(stokLama) !== 0) ensureEntry(pid);
     });
   }
 
@@ -1098,7 +1153,6 @@ function renderSOResumeBody() {
 
   const { list, totalRak } = buildSOResumeData(tgl, includeUnscanned);
 
-  // KPI Ringkasan keseluruhan untuk tanggal SO ini
   const totalItem = list.length;
   const totalCocok = list.filter(x => x.status === 'cocok').length;
   const totalMinus = list.filter(x => x.status === 'minus').length;
@@ -1107,7 +1161,7 @@ function renderSOResumeBody() {
   const totalNominalRp = list.reduce((s, x) => s + x.selisihRp, 0);
 
   if (document.getElementById('so_kpiTotalItem')) document.getElementById('so_kpiTotalItem').innerText = totalItem;
-  if (document.getElementById('so_kpiRakInfo')) document.getElementById('so_kpiRakInfo').innerText = `${totalRak} Rak terinput (${tgl})`;
+  if (document.getElementById('so_kpiRakInfo')) document.getElementById('so_kpiRakInfo').innerText = `${totalRak} Rak`;
   if (document.getElementById('so_kpiCocok')) document.getElementById('so_kpiCocok').innerText = totalCocok;
   if (document.getElementById('so_kpiSelisih')) document.getElementById('so_kpiSelisih').innerText = totalSelisih;
   if (document.getElementById('so_kpiSelisihSplit')) document.getElementById('so_kpiSelisihSplit').innerText = `Minus: ${totalMinus} • Plus: ${totalPlus}`;
@@ -1118,7 +1172,6 @@ function renderSOResumeBody() {
     nomEl.style.color = totalNominalRp < 0 ? '#dc2626' : (totalNominalRp > 0 ? '#16a34a' : '#0f172a');
   }
 
-  // Terapkan filter tabel
   let filtered = list.filter(x => {
     if (filterKat !== '__ALL__' && x.kategori !== filterKat) return false;
     if (q && !x.kode.toLowerCase().includes(q) && !x.barcode.toLowerCase().includes(q) && !x.nama.toLowerCase().includes(q)) return false;
@@ -1142,8 +1195,8 @@ function renderSOResumeBody() {
     const stBadge = x.status === 'cocok'
       ? `<span class="badge badge-green">Cocok</span>`
       : (x.status === 'minus'
-        ? `<span class="badge badge-red">Minus / Kurang</span>`
-        : `<span class="badge badge-blue">Plus / Lebih</span>`);
+        ? `<span class="badge badge-red">Minus</span>`
+        : `<span class="badge badge-blue">Plus</span>`);
 
     const revText = x.qtyRevisi === 0
       ? `<span style="color:#94a3b8;">0</span>`
@@ -1158,7 +1211,7 @@ function renderSOResumeBody() {
         <td><code>${x.barcode || '-'}</code></td>
         <td>
           <b>${x.nama}</b>
-          <div style="font-size:11px; color:#64748b;">${x.kategori} &bull; ${x.satuan} &bull; ${x.rakCount} Rak</div>
+          <div style="font-size:11px; color:#64748b;">${x.kategori} &bull; ${x.rakCount} Rak</div>
         </td>
         <td style="text-align:right; font-weight:700;">${x.stokSistem}</td>
         <td style="text-align:right; background:#f8fbff; font-weight:700; color:#1e3a8a;">${x.qtyOpname}</td>
@@ -1169,12 +1222,12 @@ function renderSOResumeBody() {
         <td style="text-align:center;">${stBadge}</td>
         <td style="text-align:center;" onclick="event.stopPropagation()">
           <button type="button" class="btn btn-primary btn-sm" onclick="openSODetailModal('${x.produkId}')">
-            <i class="fa-solid fa-location-dot"></i> Lacak / Revisi
+            <i class="fa-solid fa-location-dot"></i> Lacak
           </button>
         </td>
       </tr>
     `;
-  }).join('') : `<tr><td colspan="11" style="text-align:center; padding:28px; color:#94a3b8;">Belum ada data opname pada tanggal <b>${tgl}</b> untuk filter ini.</td></tr>`;
+  }).join('') : `<tr><td colspan="11" style="text-align:center; padding:26px; color:#94a3b8;">Belum ada data opname pada tanggal ini.</td></tr>`;
 }
 
 /* --- MODAL DETAIL TRACEABILITY & REVISI STOK SO --- */
@@ -1198,9 +1251,8 @@ function renderSODetailModalContent(produkId) {
   if (!item) return;
 
   const subEl = document.getElementById('so_detailSubtitle');
-  if (subEl) subEl.innerText = `${item.kode} • ${item.barcode || 'Tanpa Barcode'} • ${item.nama} (Tgl SO: ${tgl})`;
+  if (subEl) subEl.innerText = `${item.kode} • ${item.barcode || '-'} • ${item.nama} (${formatShortDateID(tgl)})`;
 
-  // Hitung total revisi per rak
   const revByRak = {};
   item.revDetails.forEach(rv => {
     const key = rv.SORakItemID || rv.KodeRak;
@@ -1211,57 +1263,53 @@ function renderSODetailModalContent(produkId) {
     ...item.rakDetails.map(r => {
       const rRev = revByRak[r.ID] || 0;
       const curQty = (Number(r.QtyOpname) || 0) + rRev;
-      return `<option value="${r.ID}|${r.KodeRak}|${curQty}">Rak ${r.KodeRak} — Petugas: ${r.PetugasOpname} (Qty saat ini: ${curQty})</option>`;
+      return `<option value="${r.ID}|${r.KodeRak}|${curQty}">Rak ${r.KodeRak} — ${r.PetugasOpname} (Qty: ${curQty})</option>`;
     }),
-    `<option value="NEW_RAK||0">+ Tambah Temuan di Rak / Gudang Baru</option>`
+    `<option value="NEW_RAK||0">+ Rak / Gudang Baru</option>`
   ].join('');
 
   const body = document.getElementById('so_detailModalBody');
   if (!body) return;
 
   body.innerHTML = `
-    <!-- RINGKASAN ANGKA PRODUK -->
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(125px, 1fr)); gap:8px;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(120px, 1fr)); gap:8px;">
       <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 10px;">
-        <div style="font-size:10.5px; color:#64748b; font-weight:700;">STOK SISTEM POS</div>
-        <div style="font-size:18px; font-weight:800;">${item.stokSistem} ${item.satuan}</div>
+        <div style="font-size:10.5px; color:#64748b; font-weight:700;">STOK SISTEM</div>
+        <div style="font-size:18px; font-weight:800;">${item.stokSistem}</div>
       </div>
       <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:8px 10px;">
         <div style="font-size:10.5px; color:#1d4ed8; font-weight:700;">HASIL OPNAME</div>
-        <div style="font-size:18px; font-weight:800; color:#1e3a8a;">${item.qtyOpname} ${item.satuan}</div>
+        <div style="font-size:18px; font-weight:800; color:#1e3a8a;">${item.qtyOpname}</div>
       </div>
       <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:8px; padding:8px 10px;">
         <div style="font-size:10.5px; color:#92400e; font-weight:700;">HASIL REVISI</div>
-        <div style="font-size:18px; font-weight:800; color:#b45309;">${item.qtyRevisi > 0 ? '+' : ''}${item.qtyRevisi} ${item.satuan}</div>
+        <div style="font-size:18px; font-weight:800; color:#b45309;">${item.qtyRevisi > 0 ? '+' : ''}${item.qtyRevisi}</div>
       </div>
       <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:8px 10px;">
-        <div style="font-size:10.5px; color:#15803d; font-weight:700;">TOTAL QTY FISIK</div>
-        <div style="font-size:18px; font-weight:800; color:#14532d;">${item.totalFisik} ${item.satuan}</div>
+        <div style="font-size:10.5px; color:#15803d; font-weight:700;">TOTAL FISIK</div>
+        <div style="font-size:18px; font-weight:800; color:#14532d;">${item.totalFisik}</div>
       </div>
       <div style="background:${item.selisihQty < 0 ? '#fef2f2' : '#f8fafc'}; border:1px solid ${item.selisihQty < 0 ? '#fca5a5' : '#cbd5e1'}; border-radius:8px; padding:8px 10px;">
-        <div style="font-size:10.5px; color:#475569; font-weight:700;">SELISIH (QTY / RP)</div>
-        <div style="font-size:15px; font-weight:800; color:${item.selisihQty < 0 ? '#dc2626' : (item.selisihQty > 0 ? '#16a34a' : '#0f172a')};">
+        <div style="font-size:10.5px; color:#475569; font-weight:700;">SELISIH</div>
+        <div style="font-size:14.5px; font-weight:800; color:${item.selisihQty < 0 ? '#dc2626' : (item.selisihQty > 0 ? '#16a34a' : '#0f172a')};">
           ${item.selisihQty > 0 ? '+' : ''}${item.selisihQty} (${item.selisihRp > 0 ? '+' : ''}${rp(item.selisihRp)})
         </div>
       </div>
     </div>
 
-    <!-- 1. PELACAKAN LOKASI RAK (TRACEABILITY) -->
     <div>
-      <div style="font-weight:800; font-size:13.5px; color:#0f172a; margin-bottom:6px;">
-        <i class="fa-solid fa-boxes-stacked" style="color:#2563eb; margin-right:5px;"></i>Lokasi Rak Ditemukan (${item.rakDetails.length} Catatan Scan)
-      </div>
+      <div style="font-weight:800; font-size:13px; color:#0f172a; margin-bottom:6px;">Lokasi Rak (${item.rakDetails.length})</div>
       <div class="table-wrap" style="margin:0;">
         <table>
           <thead>
             <tr>
-              <th>No Rak</th>
-              <th style="text-align:right;">Qty Opname</th>
-              <th style="text-align:right;">Revisi Rak</th>
-              <th style="text-align:right;">Qty Akhir Rak</th>
+              <th>Rak</th>
+              <th style="text-align:right;">Opname</th>
+              <th style="text-align:right;">Revisi</th>
+              <th style="text-align:right;">Akhir</th>
               <th>Petugas Opname</th>
               <th>Petugas Input</th>
-              <th>Waktu Input</th>
+              <th>Waktu</th>
               <th style="text-align:center;">Aksi</th>
             </tr>
           </thead>
@@ -1279,78 +1327,70 @@ function renderSODetailModalContent(produkId) {
                   <td>${r.PetugasInput}</td>
                   <td style="font-size:11.5px;">${formatSOWaktu(r.WaktuInput)}</td>
                   <td style="text-align:center;">
-                    <button type="button" class="btn btn-outline btn-sm" onclick="selectRakForSORevisi('${r.ID}|${r.KodeRak}|${akhir}')">
-                      <i class="fa-solid fa-pen"></i> Revisi
-                    </button>
+                    <button type="button" class="btn btn-outline btn-sm" onclick="selectRakForSORevisi('${r.ID}|${r.KodeRak}|${akhir}')">Revisi</button>
                   </td>
                 </tr>
               `;
-            }).join('') : '<tr><td colspan="8" style="text-align:center; color:#94a3b8;">Barang ini belum pernah di-scan di rak mana pun pada tanggal ini.</td></tr>'}
+            }).join('') : '<tr><td colspan="8" style="text-align:center; color:#94a3b8;">Belum ada scan rak.</td></tr>'}
           </tbody>
         </table>
       </div>
     </div>
 
-    <!-- 2. FORM REVISI STOK SO (ADJUSTMENT) -->
-    <div style="background:#fffbeb; border:1.5px solid #fcd34d; border-radius:10px; padding:12px 14px;">
-      <div style="font-weight:800; font-size:13.5px; color:#92400e; margin-bottom:8px;">
-        <i class="fa-solid fa-sliders" style="margin-right:5px;"></i>Revisi Stok Setelah SO (Adjustment &amp; Audit Trail)
-      </div>
+    <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:10px; padding:12px 14px;">
+      <div style="font-weight:800; font-size:13px; color:#92400e; margin-bottom:8px;">Revisi Stok SO</div>
       <div class="form-grid-12" style="gap:8px;">
         <div class="form-group col-5" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700;">Target Rak yang Direvisi *</label>
+          <label class="so-label">Target Rak</label>
           <select id="so_revTargetRak" class="form-control" onchange="onSORevTargetChange()">
             ${rakOptions}
           </select>
         </div>
         <div class="form-group col-3" id="so_revNewRakWrap" style="margin:0; display:none;">
-          <label style="font-size:11.5px; font-weight:700;">Kode Rak / Gudang Baru *</label>
+          <label class="so-label">Kode Rak Baru</label>
           <input type="text" id="so_revNewRakInput" class="form-control" placeholder="cth: GUDANG-01" oninput="this.value=this.value.toUpperCase()">
         </div>
         <div class="form-group col-2" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700;">Qty Sebelum</label>
+          <label class="so-label">Qty Lama</label>
           <input type="number" id="so_revQtySebelum" class="form-control" readonly>
         </div>
         <div class="form-group col-2" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700; color:#1d4ed8;">Qty Benar Baru *</label>
+          <label class="so-label" style="color:#1d4ed8;">Qty Baru</label>
           <input type="number" id="so_revQtySesudah" class="form-control" min="0" step="any" placeholder="0" oninput="updateSORevDeltaPreview()">
         </div>
         <div class="form-group col-3" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700;">Selisih Revisi (+/-)</label>
+          <label class="so-label">Selisih Revisi</label>
           <input type="text" id="so_revDeltaPreview" class="form-control" readonly value="0" style="font-weight:800;">
         </div>
         <div class="form-group col-6" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700;">Alasan Revisi (Wajib Diisi) *</label>
-          <input type="text" id="so_revAlasan" class="form-control" placeholder="cth: Ada 1 dus di gudang belakang belum terhitung / salah ketik">
+          <label class="so-label">Alasan Revisi</label>
+          <input type="text" id="so_revAlasan" class="form-control" placeholder="Alasan revisi...">
         </div>
         <div class="form-group col-3" style="margin:0;">
-          <label style="font-size:11.5px; font-weight:700;">Nama Perevisi</label>
+          <label class="so-label">Perevisi</label>
           <input type="text" id="so_revPerevisi" class="form-control" value="${USER ? USER.Nama : 'Admin'}" readonly>
         </div>
         <div class="form-group col-3" style="margin:0; display:flex; align-items:flex-end;">
           <button type="button" class="btn btn-primary" style="width:100%; justify-content:center; height:38px;" onclick="submitSORevisi('${item.produkId}')">
-            <i class="fa-solid fa-save"></i> Simpan Revisi SO
+            <i class="fa-solid fa-save"></i> Simpan Revisi
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 3. RIWAYAT LOG REVISI (AUDIT TRAIL) -->
     <div>
-      <div style="font-weight:800; font-size:13.5px; color:#0f172a; margin-bottom:6px;">
-        <i class="fa-solid fa-clock-rotate-left" style="color:#64748b; margin-right:5px;"></i>Audit Trail / Riwayat Revisi SO (${item.revDetails.length})
-      </div>
+      <div style="font-weight:800; font-size:13px; color:#0f172a; margin-bottom:6px;">Riwayat Revisi (${item.revDetails.length})</div>
       <div class="table-wrap" style="margin:0;">
         <table>
           <thead>
             <tr>
-              <th>Waktu Revisi</th>
-              <th>Kode Rak</th>
-              <th style="text-align:right;">Sebelum</th>
-              <th style="text-align:right;">Delta Revisi</th>
-              <th style="text-align:right;">Sesudah</th>
-              <th>Alasan Revisi</th>
-              <th>Nama Perevisi</th>
+              <th>Waktu</th>
+              <th>Rak</th>
+              <th style="text-align:right;">Lama</th>
+              <th style="text-align:right;">Revisi</th>
+              <th style="text-align:right;">Baru</th>
+              <th>Alasan</th>
+              <th>Perevisi</th>
             </tr>
           </thead>
           <tbody>
@@ -1364,7 +1404,7 @@ function renderSODetailModalContent(produkId) {
                 <td>${rv.AlasanRevisi}</td>
                 <td><b>${rv.NamaPerevisi}</b></td>
               </tr>
-            `).join('') : '<tr><td colspan="7" style="text-align:center; color:#94a3b8;">Belum ada revisi untuk barang ini.</td></tr>'}
+            `).join('') : '<tr><td colspan="7" style="text-align:center; color:#94a3b8;">Belum ada revisi.</td></tr>'}
           </tbody>
         </table>
       </div>
@@ -1421,14 +1461,14 @@ async function submitSORevisi(produkId) {
   const alasan = (document.getElementById('so_revAlasan')?.value || '').trim();
   const perevisi = (document.getElementById('so_revPerevisi')?.value || (USER ? USER.Nama : 'Admin')).trim();
 
-  if (!kodeRak) return showAlertModal('Kode Rak / Gudang baru wajib diisi!');
+  if (!kodeRak) return showAlertModal('Kode Rak baru wajib diisi!');
   if (qtySesudahRaw === '' || isNaN(Number(qtySesudahRaw)) || Number(qtySesudahRaw) < 0) {
-    return showAlertModal('Masukkan Qty Benar Baru yang valid!');
+    return showAlertModal('Masukkan Qty Baru yang valid!');
   }
   const qtySesudah = Number(qtySesudahRaw);
   const delta = qtySesudah - qtySebelum;
-  if (delta === 0) return showAlertModal('Qty baru sama dengan Qty sebelumnya (selisih revisi = 0).');
-  if (!alasan) return showAlertModal('Alasan Revisi wajib diisi untuk catatan Audit Trail!');
+  if (delta === 0) return showAlertModal('Qty baru sama dengan Qty lama.');
+  if (!alasan) return showAlertModal('Alasan Revisi wajib diisi!');
 
   const p = (DB.Produk || []).find(x => x.ID === produkId);
   const rec = {
@@ -1446,65 +1486,40 @@ async function submitSORevisi(produkId) {
     NamaPerevisi: perevisi
   };
 
-  showLoader(true, 'Menyimpan Revisi Stok SO...');
+  showLoader(true, 'Menyimpan Revisi SO...');
   const res = await API.saveSORevisi(rec);
   showLoader(false);
 
   if (res.success) {
     DB.SORakItems = res.SORakItems || DB.SORakItems;
     DB.SORevisiLog = res.SORevisiLog || DB.SORevisiLog;
+    if (res.Produk) DB.Produk = res.Produk;
+    if (res.MutasiStok) DB.MutasiStok = res.MutasiStok;
+    if (res.StockOpname) DB.StockOpname = res.StockOpname;
+    refreshGlobalProdDatalist();
+
     renderSOResumeBody();
     renderSODetailModalContent(produkId);
-    toast(`Revisi SO (${delta > 0 ? '+' : ''}${delta}) tersimpan & Resume langsung terupdate!`);
+    toast(`Revisi (${delta > 0 ? '+' : ''}${delta}) tersimpan & stok POS diperbarui.`);
   } else {
     showAlertModal('Gagal menyimpan revisi: ' + res.message, 'Error');
   }
-}
-
-/* --- TERAPKAN HASIL FINAL RESUME SO KE STOK POS (OPSIONAL SETELAH AUDIT SELESAI) --- */
-function confirmApplySOToPOSStock() {
-  const tgl = SO_RESUME_DATE || today();
-  const includeUnscanned = !!document.getElementById('so_chkIncludeUnscanned')?.checked;
-  const { list } = buildSOResumeData(tgl, includeUnscanned);
-  const diffItems = list.filter(x => x.selisihQty !== 0);
-
-  if (diffItems.length === 0) {
-    return showAlertModal(`Tidak ada barang dengan selisih pada tanggal SO ${tgl}. Stok POS sudah cocok semua.`);
-  }
-
-  showConfirmModal(
-    `Terapkan hasil final SO tanggal ${tgl} untuk ${diffItems.length} barang berselisih ke Stok POS?\n\nStok POS akan disesuaikan dengan Total Qty Fisik (Hasil Opname + Hasil Revisi) dan tercatat resmi di Mutasi Stok.`,
-    async () => {
-      showLoader(true, `Menerapkan hasil SO untuk ${diffItems.length} barang ke Stok POS...`);
-      const res = await API.applySOToPOSStock(diffItems, tgl, USER ? USER.Nama : 'Admin');
-      showLoader(false);
-      if (res.success) {
-        DB = res.data;
-        refreshGlobalProdDatalist();
-        renderSOResumeBody();
-        toast(`Berhasil menerapkan ${res.updatedCount} barang ke Stok POS (Ref: ${res.batchNo})`);
-      } else {
-        showAlertModal('Gagal menerapkan ke stok POS: ' + res.message, 'Error');
-      }
-    },
-    'Terapkan Hasil SO ke Stok POS'
-  );
 }
 
 function exportSOResumeToExcel() {
   const tgl = SO_RESUME_DATE || today();
   const includeUnscanned = !!document.getElementById('so_chkIncludeUnscanned')?.checked;
   const { list } = buildSOResumeData(tgl, includeUnscanned);
-  if (list.length === 0) return showAlertModal('Belum ada data Resume Opname untuk diunduh.');
+  if (list.length === 0) return showAlertModal('Belum ada data Resume Opname.');
 
-  const headers = ['Kode Barang', 'Barcode', 'Nama Barang', 'Kategori', 'Satuan', 'HPP', 'Stok Sistem (POS)', 'Hasil Opname', 'Hasil Revisi', 'Total Qty Fisik', 'Selisih Qty', 'Selisih Rupiah', 'Status'];
+  const headers = ['Kode Barang', 'Barcode', 'Nama Barang', 'Kategori', 'Satuan', 'HPP', 'Stok Sistem', 'Hasil Opname', 'Hasil Revisi', 'Total Fisik', 'Selisih Qty', 'Selisih Rupiah', 'Status'];
   const rows = list.map(x => [
     x.kode, x.barcode, x.nama, x.kategori, x.satuan, x.hpp,
     x.stokSistem, x.qtyOpname, x.qtyRevisi, x.totalFisik, x.selisihQty, x.selisihRp,
-    x.status === 'cocok' ? 'Cocok' : (x.status === 'minus' ? 'Minus/Kurang' : 'Plus/Lebih')
+    x.status === 'cocok' ? 'Cocok' : (x.status === 'minus' ? 'Minus' : 'Plus')
   ]);
   downloadExcelTableFile(`Resume_SO_${tgl}.xls`, 'Resume Stock Opname', headers, rows);
-  toast('File Excel Resume Stock Opname berhasil diunduh!');
+  toast('Excel Resume SO berhasil diunduh.');
 }
 
 /* --- 3. REVISI STOCK --- */
